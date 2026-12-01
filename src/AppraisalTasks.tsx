@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { assessmentFetch } from './AssessmentRoom';
 import { card } from './AssessmentStaff';
 import { AppraisalFill } from './HRAppraisalSheets';
@@ -10,6 +11,18 @@ type Sheet = { id: string; part: 'A' | 'B'; staffName: string; designation: stri
 const post = (action: string, body: unknown) => assessmentFetch(`action=${action}`, { method: 'POST', body: JSON.stringify(body) });
 const message = (cause: unknown) => cause instanceof Error ? cause.message : 'Something went wrong. Please try again.';
 
+// A whole page of its own: the rest of the app is hidden meanwhile, so it scrolls like any normal page on every phone and computer.
+// (A floating box with its own scrolling could not be scrolled to the bottom.)
+function FullPage({ children }: { children: ReactNode }) {
+  useLayoutEffect(() => {
+    const app = document.getElementById('root'), at = window.scrollY;
+    if (app) app.style.display = 'none';
+    window.scrollTo({ top: 0 });
+    return () => { if (app) app.style.display = ''; window.scrollTo({ top: at }); };
+  }, []);
+  return createPortal(<div className="min-h-screen bg-[#f5f7fa] px-4 pb-[calc(3rem+env(safe-area-inset-bottom))] pt-[max(env(safe-area-inset-top),16px)] text-[#1d1d1f]">{children}</div>, document.body);
+}
+
 // Part A raters see this in Announcements, Part B superiors in Performance Review. Nothing is shown to a person with no sheet.
 export function AppraisalRaterTasks({ part, onCount }: { part: 'A' | 'B'; onCount: (waiting: number) => void }) {
   const [sheets, setSheets] = useState<Sheet[]>([]);
@@ -20,17 +33,17 @@ export function AppraisalRaterTasks({ part, onCount }: { part: 'A' | 'B'; onCoun
   const show = (list: Sheet[]) => { setSheets(list); onCount(list.filter((item) => !item.done).length); };
   useEffect(() => { assessmentFetch(`action=appraisal_sheets&part=${part}`).then((result) => show(result.sheets)).catch((cause) => setError(message(cause))); }, [part]);
   const sheet = sheets.find((item) => item.id === open);
-  const close = () => { setOpen(''); setError(''); window.scrollTo({ top: 0 }); };
+  const close = () => { setOpen(''); setError(''); };
   const send = async (submit: boolean) => {
     setBusy(true); setError('');
     try { show((await post('appraisal_marks', { id: open, marks, submit })).sheets); close(); }
     catch (cause) { setError(message(cause)); }
     setBusy(false);
   };
-  // The sheet covers the whole screen, so the rest of the page does not distract from it.
-  if (sheet) return <div className="fixed inset-0 z-50 overflow-y-auto bg-[#f5f7fa] p-4"><div className="mx-auto max-w-2xl">
+  // The sheet takes the whole screen, so the rest of the page does not distract from it.
+  if (sheet) return <FullPage><div className="mx-auto max-w-2xl">
     <AppraisalFill form={sheet.form} part={sheet.part} staffName={sheet.staffName} raterName={sheet.raterName} period={sheet.period} marks={marks} done={sheet.done} busy={busy} error={error} onMarks={setMarks} onSave={() => void send(false)} onSubmit={() => void send(true)} onClose={close} />
-  </div></div>;
+  </div></FullPage>;
   if (!sheets.length) return error ? <p className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">Annual appraisal: {error}</p> : null;
   return <section className={`${card} space-y-2`}><h3 className="text-base font-semibold">Annual appraisal to rate</h3>
     {sheets.map((item) => <div key={item.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 text-sm ${item.done ? 'border-[#dce4ed]' : 'border-rose-300'}`}>
@@ -52,11 +65,11 @@ export default function AppraisalDesk({ onCount }: { onCount: (waiting: number) 
   useEffect(() => { void load(); }, []);
   const view = async (id: string) => {
     setBusy(true); setError('');
-    try { setOpen(await assessmentFetch(`action=appraisal_get&id=${encodeURIComponent(id)}`)); window.scrollTo({ top: 0 }); }
+    try { setOpen(await assessmentFetch(`action=appraisal_get&id=${encodeURIComponent(id)}`)); }
     catch (cause) { setError(message(cause)); }
     setBusy(false);
   };
-  const close = () => { setOpen(null); setError(''); window.scrollTo({ top: 0 }); void load(); };
+  const close = () => { setOpen(null); setError(''); void load(); };
   const act = async (action: string, body: Record<string, unknown>) => {
     if (!open) return false;
     setBusy(true); setError('');
@@ -67,8 +80,8 @@ export default function AppraisalDesk({ onCount }: { onCount: (waiting: number) 
     } catch (cause) { setError(message(cause)); setBusy(false); return false; }
   };
   const alert = error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>;
-  // Opened over the whole screen, as this list sits above the person's other reviews.
-  if (open) return <div className="fixed inset-0 z-50 overflow-y-auto bg-[#f5f7fa] p-4"><div className="mx-auto max-w-3xl space-y-4">{alert}<AppraisalRecord key={`${open.record.id}:${open.record.stage}`} data={open.record} role={open.role} busy={busy} onAction={act} onClose={close} />{alert}</div></div>;
+  // Opened as its own page, as this list sits above the person's other reviews.
+  if (open) return <FullPage><div className="mx-auto max-w-3xl space-y-4">{alert}<AppraisalRecord key={`${open.record.id}:${open.record.stage}`} data={open.record} role={open.role} busy={busy} onAction={act} onClose={close} />{alert}</div></FullPage>;
   if (!items) return <p role="status" className="text-sm text-slate-500">Loading…</p>;
   return <div className="space-y-3"><h3 className="text-base font-semibold">Annual appraisal · HR and director</h3>{alert}
     {!items.length && <p className="rounded-2xl bg-white p-5 text-sm text-slate-600 shadow-sm">Nothing here yet.</p>}
