@@ -2,7 +2,7 @@ import { INDIVIDUAL_PREVIEW_KEY, PREVIEW_ROLES, readIndividualPreview, clearIndi
 import { lazy, ReactNode, Suspense, useEffect, useState } from 'react';
 import { clearGreeting, greetingName } from './lib/officeGreeting';
 import { ArrowLeft, ArrowRight, Baby, Building2, BookOpen, Bell, CalendarClock, CalendarDays, ClipboardCheck, Clock3, Coins, GraduationCap, House, KeyRound, Lock, LogOut, MoreHorizontal, Phone, PiggyBank, ReceiptText, ScanFace, Settings, Star, Timer, UserRound, Users } from 'lucide-react';
-import { isMissedClock, missedClockDates, unclaimedOtDays } from './lib/attendanceRequests';
+import { isMissedClock, missedClockDates, missedStillOpen, unclaimedOtDays } from './lib/attendanceRequests';
 import { assessmentFetch, HERO_PHOTO, SetPassword, Shell, SignIn, TOKEN_KEY } from './AssessmentRoom';
 import LeaveSection from './LeaveScreens';
 import MyAttendance from './MyAttendance';
@@ -247,14 +247,16 @@ export default function IndividualHub() {
     if (!signedIn || !me || me.staff.hasPassword === false) return;
     let live = true;
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
+    const lastDay = new Date(Date.parse(`${today.slice(0, 7)}-01T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
     Promise.all([
       assessmentFetch(`action=attendance_history&month=${today.slice(0, 7)}`).catch(() => ({ days: [] })),
       assessmentFetch('action=attendance_requests').catch(() => ({ requests: [] })),
       assessmentFetch('action=attendance_request_approvals').catch(() => ({ requests: [] })),
-    ]).then(([history, mine, waiting]) => {
+      missedStillOpen(lastDay, today) ? assessmentFetch(`action=attendance_history&month=${lastDay.slice(0, 7)}`).catch(() => ({ days: [] })) : Promise.resolve({ days: [] }),
+    ]).then(([history, mine, waiting, late]) => {
       if (!live) return;
       const approvals: { reason: string }[] = waiting.requests || [];
-      setTodo({ attendance: missedClockDates(history.days || [], mine.requests || [], today).length + approvals.filter((request) => isMissedClock(request.reason)).length, ot: approvals.filter((request) => !isMissedClock(request.reason)).length + unclaimedOtDays(history.days || [], mine.requests || [], today).length });
+      setTodo({ attendance: missedClockDates([...(late.days || []), ...(history.days || [])], mine.requests || [], today).length + approvals.filter((request) => isMissedClock(request.reason)).length, ot: approvals.filter((request) => !isMissedClock(request.reason)).length + unclaimedOtDays(history.days || [], mine.requests || [], today).length });
     });
     return () => { live = false; };
   }, [signedIn, me?.staff.code, view]);

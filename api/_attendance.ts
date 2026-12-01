@@ -2,7 +2,7 @@ import { attendanceFollowUps, emptyFollowUp } from '../src/lib/attendanceFollowU
 import { createHash } from 'node:crypto';
 import { NEW_CODE } from '../src/lib/shiftCodes.js';
 import { branchId } from './_office-db.js';
-import { isMissedClock, needsOtHours } from '../src/lib/attendanceRequests.js';
+import { isMissedClock, missedStillOpen, needsOtHours } from '../src/lib/attendanceRequests.js';
 import { classifyDay, cleanPolicy, DEFAULT_OT_POLICY, netMinutes, otParts, otSummary, parseVersions, paySummary, pickPolicy, wholeHours, type DayKind, type OtPart, type OtPolicy, type OtPolicyVersion } from './_ot-rules.js';
 
 // Attendance. Staff clock in and out on their own phone (Individual Sign In); HR sets where clocking is allowed and sees
@@ -772,7 +772,9 @@ export async function attendanceStaffAction(req: any, res: any, db: any, staff: 
     if (otRaw > 0 && otRaw < policy.minMinutes) throw fail(400, `OT is counted in whole hours, at least ${hoursMinutesText(policy.minMinutes)}.`);
     const otMinutes = wholeHours(otRaw, policy);
     const draft = body.draft === true;
-    if (!date || date > today() || date.slice(0, 7) !== today().slice(0, 7)) throw fail(400, 'Choose a date in this month. Once the month ends, ask HR.');
+    // Last month's final days stay open a little longer for a forgotten clock only, never for OT.
+    const lateClock = isMissedClock(reason) && !otMinutes && missedStillOpen(date, today());
+    if (!date || date > today() || (date.slice(0, 7) !== today().slice(0, 7) && !lateClock)) throw fail(400, 'Choose a date in this month. Once the month ends, ask HR.');
     if (!inTime && !outTime && !otMinutes) throw fail(400, 'Enter the time you clocked in or out, the OT hours, or both.');
     if ((inTime && !isTime(inTime)) || (outTime && !isTime(outTime))) throw fail(400, 'Enter the times as hh:mm.');
     if (!reason) throw fail(400, 'Choose or write the reason.');

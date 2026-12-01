@@ -1,4 +1,4 @@
-import { amPm, isMissedClock, likelyPm, MISSED_REASONS, missedClockDates, needsOtHours, OT_REASONS, unclaimedOtDays } from './lib/attendanceRequests';
+import { amPm, isMissedClock, likelyPm, MISSED_REASONS, missedClockDates, missedStillOpen, needsOtHours, OT_REASONS, unclaimedOtDays } from './lib/attendanceRequests';
 import { useEffect, useRef, useState } from 'react';
 import { OtPolicy } from './OtPolicy';
 import { newCode } from './lib/shiftCodes';
@@ -99,6 +99,7 @@ export default function MyAttendance({ mode = 'clock', isApprover = false, onApp
   const [month, setMonth] = useState(() => monthOf(new Date()));
   const [days, setDays] = useState<Day[] | null>(null);
   const [monthDays, setMonthDays] = useState<Day[] | null>(null);
+  const [lateDays, setLateDays] = useState<Day[]>([]); // last month's final days, while a forgotten clock can still be sent for them
   const [mine, setMine] = useState<Req[]>([]);
   const [waiting, setWaiting] = useState<Req[]>([]);
   const [form, setForm] = useState<{ id?: string; date: string; inTime: string; outTime: string; otTime: string; reason: string; remarks: string } | null>(null);
@@ -114,7 +115,12 @@ export default function MyAttendance({ mode = 'clock', isApprover = false, onApp
   const loadRequests = () => { assessmentFetch('action=attendance_requests').then((result: { requests: Req[] }) => setMine(result.requests)).catch(() => setMine([])); assessmentFetch('action=attendance_request_approvals').then((result: { requests: Req[] }) => setWaiting(result.requests)).catch(() => setWaiting([])); };
   useEffect(() => { void loadState(); loadRequests(); }, []);
   useEffect(loadDays, [month]);
-  const loadMonthDays = () => { assessmentFetch(`action=attendance_history&month=${monthOf(new Date())}`).then((result: { days: Day[] }) => setMonthDays(result.days)).catch(() => setMonthDays(null)); };
+  const loadMonthDays = () => {
+    assessmentFetch(`action=attendance_history&month=${monthOf(new Date())}`).then((result: { days: Day[] }) => setMonthDays(result.days)).catch(() => setMonthDays(null));
+    const now = monthOf(new Date()), last = shiftMonth(now, -1), today = `${now}-${String(new Date().getDate()).padStart(2, '0')}`;
+    // Read only in the first days of a month, when one of last month's days is still open.
+    if (missedStillOpen(addDay(`${now}-01`, -1), today)) assessmentFetch(`action=attendance_history&month=${last}`).then((result: { days: Day[] }) => setLateDays(result.days.filter((day) => missedStillOpen(day.date, today)))).catch(() => setLateDays([]));
+  };
   useEffect(loadMonthDays, []);
 
   // `chosen`: the hours of credit decided in the question (0 = none); without it the dropdown's choice is used.
@@ -177,7 +183,7 @@ export default function MyAttendance({ mode = 'clock', isApprover = false, onApp
       const reason = allowed.includes(form.reason) ? form.reason : allowed[0];
       if (!draft && needsOtHours(reason) && !form.otTime) { setError('Choose the OT hours. Without them no OT can be paid.'); setBusy(false); return; }
       // A time already recorded that day is sent as recorded (its box is locked).
-      const recorded = isMissedClock(reason) ? monthDays?.find((item) => item.date === form.date) : undefined;
+      const recorded = isMissedClock(reason) ? [...lateDays, ...(monthDays || [])].find((item) => item.date === form.date) : undefined;
       await assessmentFetch(form.id ? 'action=attendance_request_update' : 'action=attendance_request_create', { method: 'POST', body: JSON.stringify({ ...form, inTime: recorded?.inTime || form.inTime, outTime: recorded?.outTime || form.outTime, reason, draft }) });
       setForm(null); setMessage(draft ? 'Saved as a draft. Send it when you are ready.' : 'Your request was sent. Your supervisor approves first, then HR confirms.'); loadRequests();
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to send the request.'); } finally { setBusy(false); }
@@ -221,9 +227,9 @@ export default function MyAttendance({ mode = 'clock', isApprover = false, onApp
   if (!state) return error ? <p className="rounded-2xl bg-rose-50 p-4 text-sm leading-6 text-rose-700">{error}</p> : <p className="text-sm text-slate-500">Loading…</p>;
   const shift = state.shift; const hasShift = !!shift.startTime;
   const next = state.nextKind;
-  const dates = Array.from({ length: Number(state.today.slice(8, 10)) }, (_, index) => addDay(state.today, -index));
   // Days this month with a clock missing (no clock in, or a clock in without a clock out), and no active request yet.
-  const forgotList = monthDays ? missedClockDates(monthDays, mine, state.today).filter((day) => dates.includes(day.date)) : null;
+  const clockDays = [...lateDays, ...(monthDays || [])];
+  const forgotList = monthDays ? missedClockDates(clockDays, mine, state.today) : null;
   const forgotKind = (day: Day) => forgotList?.find((item) => item.date === day.date)?.kind || '';
   const otDays = monthDays ? unclaimedOtDays(monthDays, mine, state.today) : [];
   const forgotDates = forgotList ? forgotList.map((day) => day.date).sort().reverse() : null;
@@ -233,7 +239,7 @@ export default function MyAttendance({ mode = 'clock', isApprover = false, onApp
     const reasons = missed ? MISSED_REASONS : OT_REASONS;
     const mineHere = mine.filter((request) => isMissedClock(request.reason) === missed);
     const waitingHere = waiting.filter((request) => isMissedClock(request.reason) === missed);
-    const recordedDay = missed && form ? monthDays?.find((item) => item.date === form.date) : undefined;
+    const recordedDay = missed && form ? clockDays.find((item) => item.date === form.date) : undefined;
     const lockedIn = recordedDay?.inTime || '', lockedOut = recordedDay?.outTime || '';
     const approveBox = (waitingHere.length > 0 || isApprover) && <section className={`${card} space-y-3`}>
       <h3 className="flex flex-wrap items-center gap-2 font-semibold">{waitingHere.length > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-rose-600 px-1.5 text-[11px] font-bold text-white">{waitingHere.length}</span>}{missed ? 'Forgot to clock' : 'Approve OT'} <span className="text-xs font-normal text-slate-400">· {missed ? 'for your approval' : 'waiting for your approval'}</span></h3>
@@ -262,15 +268,15 @@ export default function MyAttendance({ mode = 'clock', isApprover = false, onApp
     <section id={missed ? 'missed-clock-box' : 'apply-ot-box'} className={`${card} space-y-3`}>
       {mode === 'ot' && !form && message && <p className="rounded-2xl bg-emerald-50 p-3 text-sm font-medium text-emerald-700">{message}</p>}
       {mode === 'ot' && !form && error && <p role="alert" className="rounded-2xl bg-rose-50 p-3 text-sm leading-6 text-rose-700">{error}</p>}
-      <div className="flex items-center gap-3"><h3 className="flex-1 font-semibold">{missed ? 'Forgot to clock?' : 'Apply OT'}</h3>{!form && missed && forgotDates && !forgotDates.length && <span className="text-xs text-slate-400">No missed clock this month</span>}{!form && !missed && !otDays.length && <span className="text-xs text-slate-400">No extra time to apply for</span>}{!form && !(missed && forgotDates && !forgotDates.length) && !(!missed && !otDays.length) && <button onClick={() => { setForm({ date: missed && forgotDates ? forgotDates[0] : otDays[0]?.date || state.today, inTime: '', outTime: '', otTime: '', reason: missed ? reasons[1] : reasons[0], remarks: '' }); if (!missed && otDays[0]) void autofill(otDays[0].date); }} className="text-sm font-semibold text-[#0b587b]">{missed ? 'Send a request' : 'New request'}</button>}</div>
+      <div className="flex items-center gap-3"><h3 className="flex-1 font-semibold">{missed ? 'Forgot to clock?' : 'Apply OT'}</h3>{!form && missed && forgotDates && !forgotDates.length && <span className="text-xs text-slate-400">No missed clock to send</span>}{!form && !missed && !otDays.length && <span className="text-xs text-slate-400">No extra time to apply for</span>}{!form && !(missed && forgotDates && !forgotDates.length) && !(!missed && !otDays.length) && <button onClick={() => { setForm({ date: missed && forgotDates ? forgotDates[0] : otDays[0]?.date || state.today, inTime: '', outTime: '', otTime: '', reason: missed ? reasons[1] : reasons[0], remarks: '' }); if (!missed && otDays[0]) void autofill(otDays[0].date); }} className="text-sm font-semibold text-[#0b587b]">{missed ? 'Send a request' : 'New request'}</button>}</div>
       {form && <div className="space-y-3">
         <div className="block text-sm"><span className="mb-1 block text-slate-500">{missed ? 'Which day?' : 'Which day did you work OT?'}</span>
           {(() => {
             // Only the days that fit are offered (a missed clock, or extra time worked), each with the shift and the real clocks, so no date has to be typed or guessed.
             const choices = (missed ? (forgotList || []).map((item) => ({ date: item.date, tail: `forgot to clock ${item.kind}` })) : otDays.map((item) => ({ date: item.date, tail: `OT ${otHours(item.minutes)}` })));
             const list = [...(choices.some((choice) => choice.date === form.date) || (missed && !form.id) ? [] : [{ date: form.date, tail: '' }]), ...choices].sort((a, b) => b.date.localeCompare(a.date));
-            if (!list.length) return <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">{missed ? 'No missed clock this month.' : 'No extra time to apply OT for.'}</p>;
-            return <div className="space-y-1.5">{list.map((choice) => { const info = monthDays?.find((item) => item.date === choice.date); const on = form.date === choice.date;
+            if (!list.length) return <p className="rounded-xl bg-slate-50 p-3 text-xs text-slate-500">{missed ? 'No missed clock to send.' : 'No extra time to apply OT for.'}</p>;
+            return <div className="space-y-1.5">{list.map((choice) => { const info = clockDays.find((item) => item.date === choice.date); const on = form.date === choice.date;
               return <button type="button" key={choice.date} disabled={Boolean(form.id) && !on} onClick={() => { setForm({ ...form, date: choice.date, ...(missed ? { inTime: info?.inTime || '', outTime: info?.outTime || '' } : {}) }); if (!missed && !form.id) void autofill(choice.date); }} className={`w-full rounded-xl border px-3 py-2 text-left text-xs leading-5 ${on ? 'border-[#0b587b] bg-sky-50 ring-1 ring-[#0b587b]/30' : 'border-slate-200 bg-white'} disabled:opacity-60`}>
                 <span className="block font-semibold text-slate-800">{dayName(choice.date)}{choice.tail && <span className="font-medium text-[#b45309]"> · {choice.tail}</span>}</span>
                 {info && <span className="block text-slate-500">{workedText(info)}.</span>}
@@ -279,7 +285,7 @@ export default function MyAttendance({ mode = 'clock', isApprover = false, onApp
         </div>
         <div className={`grid gap-3 ${missed ? 'grid-cols-2' : 'grid-cols-3'}`}><label className="block text-sm"><span className="mb-1 block text-slate-500">Time in{lockedIn ? ' (recorded)' : ''}</span><input type="time" value={lockedIn || form.inTime} disabled={Boolean(lockedIn)} onChange={(event) => setForm({ ...form, inTime: event.target.value })} className={`${field} disabled:bg-slate-100 disabled:text-slate-500`} /></label><label className="block text-sm"><span className="mb-1 block text-slate-500">Time out{lockedOut ? ' (recorded)' : ''}</span><input type="time" value={lockedOut || form.outTime} disabled={Boolean(lockedOut)} onChange={(event) => setForm({ ...form, outTime: event.target.value })} className={`${field} disabled:bg-slate-100 disabled:text-slate-500`} /></label>{!missed && <div className="block text-sm"><span className="mb-1 block text-slate-500">OT hours</span><select aria-label="OT hours" value={form.otTime ? String(Math.floor((Number(form.otTime.slice(0, 2)) * 60 + Number(form.otTime.slice(3, 5))) / 60)) : ''} onChange={(event) => setForm({ ...form, otTime: event.target.value === '' || event.target.value === '0' ? '' : `${event.target.value.padStart(2, '0')}:00` })} className={field}><option value="">Select</option>{Array.from({ length: 24 }, (_, index) => index + 1).map((hour) => <option key={hour} value={hour}>{hour} h</option>)}</select></div>}</div>
         {(() => {
-          const day = monthDays?.find((item) => item.date === form.date), from = lockedIn || form.inTime, to = lockedOut || form.outTime;
+          const day = clockDays.find((item) => item.date === form.date), from = lockedIn || form.inTime, to = lockedOut || form.outTime;
           if (!from && !to) return null;
           const pm = lockedOut ? '' : likelyPm(from, to, day?.startTime, day?.endTime);
           return <div className="space-y-2">
@@ -371,7 +377,7 @@ export default function MyAttendance({ mode = 'clock', isApprover = false, onApp
           {mode === 'clock' && onApplyOt && otDays.some((item) => item.date === day.date) && <button onClick={() => onApplyOt(day.date)} className="basis-full text-left text-xs font-semibold text-[#b57a00] underline">{workedText(day, false)} · OT {otHours(otDays.find((item) => item.date === day.date)?.minutes || 0)}. Forgot to apply OT? Tap to apply for {dayName(day.date)}</button>}
           {(() => {
             const kind = forgotKind(day);
-            if (!kind || !dates.includes(day.date)) return null;
+            if (!kind) return null;
             return <><span className="rounded-full bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white">Forgot to clock {kind}</span><button onClick={() => { setForm({ date: day.date, inTime: day.inTime || '', outTime: day.outTime || '', otTime: '', reason: MISSED_REASONS[1], remarks: '' }); setTimeout(() => document.getElementById('missed-clock-box')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }} className="basis-full text-left text-xs font-semibold text-[#0b587b] underline">Did you forget to clock {kind}? Tap to send a request for {dayName(day.date)}</button></>;
           })()}
         </li>)}

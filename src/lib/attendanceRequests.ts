@@ -19,9 +19,16 @@ export function likelyPm(inTime: string, outTime: string, shiftStart = '', shift
 }
 export const isMissedClock = (reason: string) => /^forgot to clock/i.test(String(reason || '').trim());
 
-// Days in the current month where a clock is missing (no clock in, or a clock in without a clock out) and no request is active yet. Today is left out: the shift is not over.
+// A forgotten clock can be sent for any day this month. Once the month has turned, its last days stay open for 3 more days (30 Nov can be sent until 3 Dec).
+export const LATE_DAYS = 3;
+export function missedStillOpen(date: string, today: string) {
+  const earliest = new Date(Date.parse(`${today}T00:00:00Z`) - LATE_DAYS * 86400000).toISOString().slice(0, 10);
+  return date <= today && (date.slice(0, 7) === today.slice(0, 7) || date >= earliest);
+}
+
+// Days still open where a clock is missing (no clock in, or a clock in without a clock out) and no request is active yet. Today is left out: the shift is not over.
 export function missedClockDates(days: { date: string; status: string; inTime: string; outTime: string }[], requests: { date: string; status: string; reason: string }[], today: string): { date: string; kind: 'in' | 'out' }[] {
-  return days.filter((day) => day.date.slice(0, 7) === today.slice(0, 7) && day.date < today && !['off', 'upcoming', 'no-record', 'leave', 'exempt', 'no-times', 'extra'].includes(day.status))
+  return days.filter((day) => missedStillOpen(day.date, today) && day.date < today && !['off', 'upcoming', 'no-record', 'leave', 'exempt', 'no-times', 'extra'].includes(day.status))
     .filter((day) => !requests.some((request) => request.date === day.date && !['rejected', 'cancelled'].includes(request.status) && isMissedClock(request.reason)))
     .map((day) => ({ date: day.date, kind: (!day.inTime ? 'in' : !day.outTime ? 'out' : '') as 'in' | 'out' | '' }))
     .filter((day): day is { date: string; kind: 'in' | 'out' } => day.kind !== '');
