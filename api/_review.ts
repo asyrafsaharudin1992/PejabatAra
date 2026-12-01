@@ -1,5 +1,5 @@
 import { branchId, officeAccess, errorReply, serviceDb } from './_office-db.js';
-import { buildReviewReminders, validReminderDate, malaysiaToday, isCaReviewPerson, probationEvaluationDates, probationAssessmentAllowed } from '../src/lib/reviewReminders.js';
+import { buildReviewReminders, isAnnualAppraisal, validReminderDate, malaysiaToday, isCaReviewPerson, probationEvaluationDates, probationAssessmentAllowed } from '../src/lib/reviewReminders.js';
 import { ASSISTANT_ITEMS, ASSISTANT_OUTCOMES, assistantTotal, isValidTerm, outcomeLabel, type AssistantKind } from '../src/lib/assistantReview.js';
 import { customScore, gradeFor, resolveAnswers, templateMax, validateTemplate, type ReviewTemplate } from '../src/lib/reviewTemplate.js';
 import { defaultReviewSettings, normalizeReviewSettings } from '../src/lib/reviewSettings.js';
@@ -193,7 +193,18 @@ export async function loadReviewReminders(db: any) {
     if (reviewsResult.error) throw reviewsResult.error;
     if ((reviewsResult.data || []).length > readLimit) throw fail(422, 'More than 500 reviews match the reminders. Reduce the review date window or contact the system administrator.');
     const reviews = (reviewsResult.data || []).map((r: any) => ({ id: r.id, employeeId: r.employee_id, employeeCode: r.employee_code, staffName: r.staff_name, periodLabel: r.period_label, periodEnd: r.period_end, status: r.status, submittedAt: r.submitted_at, formType: r.form_type }));
-    return { reminders: buildReviewReminders(people, reviews, custom, today, settings), settings, settingsVersion: settingsResult.data?.updated_at || null, settingsNotSetUp: Boolean(settingsNotSetUp), notSetUp: Boolean(notSetUp)  };
+    const reminders = buildReviewReminders(people, reviews, custom, today, settings);
+    // A yearly appraisal is assigned in the Annual appraisal tab, not as a review: one for the same person and year settles its reminder.
+    const yearly = reminders.filter((item) => isAnnualAppraisal(item.periodLabel) && ['overdue', 'due', 'upcoming'].includes(item.status));
+    if (yearly.length) {
+      // If this cannot be read, the reminders simply stay open.
+      const { data: appraisals } = await db.from('hr_appraisals').select('employee_id,period,stage').in('employee_id', [...new Set(yearly.map((item) => item.employeeId))]).limit(readLimit);
+      for (const item of yearly) {
+        const found = (appraisals || []).find((row: any) => row.employee_id === item.employeeId && String(row.period).includes(item.dueOn.slice(0, 4)));
+        if (found) item.status = found.stage === 'completed' ? 'completed' : 'assigned';
+      }
+    }
+    return { reminders, settings, settingsVersion: settingsResult.data?.updated_at || null, settingsNotSetUp: Boolean(settingsNotSetUp), notSetUp: Boolean(notSetUp)  };
   }
 
 export async function reviewHandler(req: any, res: any) {

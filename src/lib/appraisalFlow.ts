@@ -6,6 +6,11 @@ export const blankHr = (): HrPart => ({ training: ['', '', ''], career: [], prop
 export const CAREER = ['Needs demotion / replacement in the position', 'Has not mastered the position: needs training and observation, or further consideration', 'Ready for promotion (see Part 7)'];
 export const PROPOSALS = ['Salary increment', 'Salary adjustment', 'Confirmation', 'Promotion'];
 export const PAY_ROWS = ['Basic salary', 'Position allowance', 'Work / petrol allowance', 'Phone allowance', 'Shift allowance', 'Meal allowance', 'Special allowance', 'Other allowance', 'Director fee'];
+// The paper form's wording, in the same order. The lists above are what is saved; these are what is shown and printed.
+export const CAREER_MS = ['Perlukan demosi penggantian jawatan', 'Tidak menguasai jawatan, perlu menjalani latihan dan pemerhatian atau sama ada untuk pertimbangan', 'Bersedia untuk kenaikan pangkat ( Rujuk Bahagian 7 )'];
+export const PROPOSALS_MS = ['Kenaikan gaji', 'Penyelarasan gaji', '* Pengesahan', '* Kenaikan pangkat'];
+export const PAY_MS = ['GAJI POKOK', '- JAWATAN', '- KERJA / PETROL', '- TELEFON', '- SHIFT', '- MAKANAN', '- KHAS', '- LAIN-LAIN', 'FI PENGARAH'];
+export const OFFICE_MS: Record<string, string> = { Operations: 'Jabatan Operasi', 'Human Resources': 'Jabatan Sumber Manusia', Finance: 'Jabatan Kewangan' };
 // The pay table filled from the staff record: basic salary, and each monthly allowance in the row its name fits ("Other" when none does).
 export function currentPay(basic: number, allowances: { name: string; amount: number }[]) {
   const rows: Record<string, string> = basic > 0 ? { 'Basic salary': basic.toFixed(2) } : {};

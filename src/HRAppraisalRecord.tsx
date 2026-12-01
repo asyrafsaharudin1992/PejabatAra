@@ -7,7 +7,7 @@ import { SignaturePad } from './pdfForm/SignaturePad';
 import { card } from './AssessmentStaff';
 import type { AppraisalForm } from './lib/appraisalForms';
 import { RATES, band, complete, increment, partScore } from './lib/appraisalScore';
-import { CAREER, PAY_ROWS, PROPOSALS, blankHr, payTotal, type Approval, type HrPart } from './lib/appraisalFlow';
+import { CAREER, CAREER_MS, OFFICE_MS, PAY_MS, PAY_ROWS, PROPOSALS, PROPOSALS_MS, blankHr, payTotal, type Approval, type HrPart } from './lib/appraisalFlow';
 
 // One appraisal: HR's calculation, then the directors' confirmation. The HR officer edits at the HR stage, a director signs on their turn;
 // everyone else only reads.
@@ -30,6 +30,7 @@ export function AppraisalRecord({ data: record, role, busy, onAction, onClose }:
   const [comment, setComment] = useState('');
   const [printing, setPrinting] = useState(false);
   const [signing, setSigning] = useState(false);
+  const [signature, setSignature] = useState(''); // drawn, waiting for the director to confirm
   const [saved, setSaved] = useState(false);
   useReviewPrint(printing, `Annual Appraisal - ${staffName} - ${record.period}`, () => setPrinting(false));
   const marks = record.marks;
@@ -51,11 +52,11 @@ export function AppraisalRecord({ data: record, role, busy, onAction, onClose }:
   // Only what HR typed is saved as a draft, so the suggested figures keep following the staff record.
   const save = async () => setSaved(await onAction('appraisal_hr_save', { hr: { ...hr, position } }));
   const table = (part: 'A' | 'B', score: typeof scoreA, ids: string[], count: number) => <div>
-    <p className="text-sm font-semibold">If Part {part} is filled{locked ? '' : ` · ${ids.length}/${count} raters done${ids.length ? `: ${ids.map(name).join(', ')}` : ''}`}</p>
-    <div className="mt-1 overflow-x-auto"><table className="w-full text-sm"><tbody>{score.rows.map((row) => <tr key={row.label} className="border-b border-slate-100"><td className="py-1.5">{row.label}</td><td className="px-2 text-right text-slate-500">({row.got}) / ({row.full} × {row.raters}) × {row.weight}</td><td className="w-20 text-right font-semibold">{two(row.score)}%</td></tr>)}<tr><td className="py-1.5 font-semibold">Average total Part {part}</td><td /><td className="text-right font-bold">{two(score.total)} / {part === 'A' ? 30 : 70}</td></tr></tbody></table></div></div>;
-  const result = <div className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-500">Total A + B</p><p className="text-3xl font-bold text-[#0b587b]">{two(total)}%</p>{all && <p className="text-sm font-semibold">{band(total)}</p>}</div>;
-  const raiseLine = all ? <p className="text-sm leading-7">Salary increment: ({two(total)}% × RM{rate}) − RM{two(Number(hr.demerit) || 0)} = <b className="text-lg">RM{two(raise)}</b>{ceiling ? <span className="block text-slate-500">Salary ceiling for this position: RM{ceiling.toLocaleString('en-MY')}</span> : null}{over ? <span className="block font-semibold text-rose-600">New salary RM{two(salary + raise)} is above the ceiling. HR to check.</span> : null}</p> : <p className="text-sm text-slate-500">The increment is calculated after all raters are done.</p>;
-  const ticks = (key: 'career' | 'proposals', options: string[]) => <div className="space-y-1.5">{options.map((option) => <label key={option} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" disabled={locked} checked={hr[key].includes(option)} onChange={(event) => set({ [key]: event.target.checked ? [...hr[key], option] : hr[key].filter((item) => item !== option) })} />{option}</label>)}</div>;
+    <p className="text-sm font-semibold">Jika bahagian {part} diisi{locked ? '' : ` · ${ids.length}/${count} raters done${ids.length ? `: ${ids.map(name).join(', ')}` : ''}`}</p>
+    <div className="mt-1 overflow-x-auto"><table className="w-full text-sm"><tbody>{score.rows.map((row) => <tr key={row.label} className="border-b border-slate-100"><td className="py-1.5">{row.label}</td><td className="px-2 text-right text-slate-500">({row.got}) / ({row.full} × {row.raters}) × {row.weight}</td><td className="w-20 text-right font-semibold">{two(row.score)}%</td></tr>)}<tr><td className="py-1.5 font-semibold">Jumlah Purata Bahagian {part} (%)</td><td /><td className="text-right font-bold">{two(score.total)} / {part === 'A' ? 30 : 70}</td></tr></tbody></table></div></div>;
+  const result = <div className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-500">Jumlah Purata Bahagian A+B (%)</p><p className="text-3xl font-bold text-[#0b587b]">{two(total)}%</p>{all && <p className="text-sm font-semibold">{band(total)}</p>}</div>;
+  const raiseLine = all ? <p className="text-sm leading-7">Pengiraan jumlah kenaikan gaji: ({two(total)}% × RM{rate}) − RM{two(Number(hr.demerit) || 0)} = <b className="text-lg">RM{two(raise)}</b>{ceiling ? <span className="block text-slate-500">Kadar syiling gaji mengikut jawatan: RM{ceiling.toLocaleString('en-MY')}</span> : null}{over ? <span className="block font-semibold text-rose-600">New salary RM{two(salary + raise)} is above the ceiling. HR to check.</span> : null}</p> : <p className="text-sm text-slate-500">The increment is calculated after all raters are done.</p>;
+  const ticks = (key: 'career' | 'proposals', options: string[], shown: string[]) => <div className="space-y-1.5">{options.map((option, index) => <label key={option} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" disabled={locked} checked={hr[key].includes(option)} onChange={(event) => set({ [key]: event.target.checked ? [...hr[key], option] : hr[key].filter((item) => item !== option) })} />{shown[index]}</label>)}</div>;
 
   return <div className="space-y-5">
     <section className={`${card} space-y-2`}><h3 className="text-lg font-semibold">{staffName}</h3><p className="text-sm text-slate-500">{form.label} · {record.period}</p>
@@ -65,45 +66,57 @@ export function AppraisalRecord({ data: record, role, busy, onAction, onClose }:
     {stage === 'completed' && <section className="rounded-2xl bg-emerald-50 p-4 text-emerald-800"><p className="text-lg font-bold">Completed ✓</p><p className="text-sm">Confirmed by all {directors.length} directors.</p><button type="button" onClick={() => setPrinting(true)} className={`${main} mt-3 inline-flex items-center gap-2`}><Printer className="h-4 w-4" />Print / Save as PDF</button></section>}
     {printing && createPortal(<div className="rv-print"><style>{'@page{size:A4;margin:10mm}'}</style><AppraisalDocument form={form} name={name} jobTitle={jobTitle} data={{ peers: record.peers, superiors: record.superiors, marks, staffName, code, company, designation, period: record.period, scoreA, scoreB, hr, approvals, directors, position }} /></div>, document.body)}
 
-    <section className={`${card} space-y-1 text-sm`}><p className={head}>Part 1 · Employee information</p><p>Name: <b>{staffName}</b></p><p>Staff no.: {code}</p><p>Branch: {company === 'SK' ? 'Seri Kembangan' : company === 'KJ' ? 'Kajang' : company}</p><p>Position: {designation}</p></section>
+    <section className={`${card} space-y-1 text-sm`}><p className={head}>Bahagian 1 · Maklumat Pekerja</p><p>Nama: <b>{staffName}</b></p><p>No. Pekerja: {code}</p><p>Cawangan: {company === 'SK' ? 'Seri Kembangan' : company === 'KJ' ? 'Kajang' : company}</p><p>Jawatan: {designation}</p></section>
 
-    <section className={`${card} space-y-2`}><p className={head}>Part 2 · Raters and ratings</p>
-      {(['A', 'B'] as const).flatMap((part) => (part === 'A' ? record.peers : record.superiors).map((id) => { const given = marks[`${part}:${id}`] || []; return <details key={`${part}:${id}`} className="rounded-xl border border-[#dce4ed] p-3 text-sm"><summary className="cursor-pointer"><b>Part {part}</b> · {name(id)} <span className="text-slate-500">· {jobTitle(id)} · {record.submitted.includes(`${part}:${id}`) ? `${given.reduce((sum, mark) => sum + mark, 0)} / ${form[part].length * 4}` : 'not done'}</span></summary>
+    <section className={`${card} space-y-2`}><p className={head}>Bahagian 2 · Maklumat Penilai &amp; Penilaian Prestasi</p>
+      {(['A', 'B'] as const).flatMap((part) => (part === 'A' ? record.peers : record.superiors).map((id) => { const given = marks[`${part}:${id}`] || []; return <details key={`${part}:${id}`} className="rounded-xl border border-[#dce4ed] p-3 text-sm"><summary className="cursor-pointer"><b>Bahagian {part}</b> · {name(id)} <span className="text-slate-500">· {jobTitle(id)} · {record.submitted.includes(`${part}:${id}`) ? `${given.reduce((sum, mark) => sum + mark, 0)} / ${form[part].length * 4}` : 'not done'}</span></summary>
         <ol className="mt-2 space-y-1.5">{form[part].map(([, title, text], index) => <li key={index} className="flex items-start justify-between gap-3 border-t border-slate-100 pt-1.5"><span><b>{index + 1}. {title}</b><span className="block text-slate-500">{text}</span></span><span className="shrink-0 text-lg font-bold text-[#0b587b]">{given[index] || '–'}</span></li>)}</ol></details>; }))}
     </section>
 
     {record.returned && stage === 'hr' && <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">Returned by <b>{record.returned.by}</b>: {record.returned.reason}. Correct and send again; the directors confirm from the start.</p>}
 
     <section className={`${card} space-y-4`}>
-      <p className={head}>Part 3 · Overall performance (%)</p>
+      <p className={head}>Bahagian 3 · Peratus Prestasi Keseluruhan (%)</p>
       {!all && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">Not all raters are done. The figures below are provisional.</p>}
       {table('A', scoreA, a, record.peers.length)}{table('B', scoreB, b, record.superiors.length)}{result}
       {!locked && <div className="grid gap-3 text-sm font-semibold text-slate-600 sm:grid-cols-2">
-        <label>Position rate<select value={position} onChange={(event) => set({ position: Number(event.target.value) })} className={`${field} mt-1.5`}>{RATES.map((item, index) => <option key={item.label} value={index}>{item.label} · RM{item.rate}</option>)}</select></label>
-        <label>Total demerit (RM)<input type="number" min="0" value={hr.demerit || ''} onChange={(event) => set({ demerit: event.target.value })} placeholder="0" className={`${field} mt-1.5`} /></label></div>}
+        <label>Kadar kenaikan mengikut jawatan<select value={position} onChange={(event) => set({ position: Number(event.target.value) })} className={`${field} mt-1.5`}>{RATES.map((item, index) => <option key={item.label} value={index}>{item.label} · RM{item.rate}</option>)}</select></label>
+        <label>Jumlah dimerit (RM)<input type="number" min="0" value={hr.demerit || ''} onChange={(event) => set({ demerit: event.target.value })} placeholder="0" className={`${field} mt-1.5`} /></label></div>}
       {raiseLine}
     </section>
 
     <section className={`${card} space-y-4`}>
-      <p className={head}>Part 4 · Personal development programme</p>
-      {hr.training.map((line, index) => <input key={index} aria-label={`Training ${index + 1}`} disabled={locked} value={line} maxLength={200} placeholder={`${index + 1}. Training needed`} onChange={(event) => set({ training: hr.training.map((old, at) => at === index ? event.target.value : old) })} className={field} />)}
-      <p className={head}>Part 6 · Career / succession planning</p>{ticks('career', CAREER)}
-      <p className={head}>Part 7 · Recommendation</p>{ticks('proposals', PROPOSALS)}
-      <label className="block text-sm font-semibold text-slate-600">New job title<input disabled={locked} value={hr.newTitle} onChange={(event) => set({ newTitle: event.target.value })} className={`${field} mt-1.5`} /></label>
-      <label className="block text-sm font-semibold text-slate-600">Justification<textarea disabled={locked} rows={2} value={hr.reason} onChange={(event) => set({ reason: event.target.value })} className={`${field} mt-1.5`} /></label>
+      <p className={head}>Bahagian 4 · Program Pembangunan Peribadi</p>
+      <p className="text-sm text-slate-600">Terangkan secara ringkas jenis latihan yang diperlukan untuk meningkatkan pengetahuan dan kemahiran pekerja yang diperlukan untuk perkembangan kerjayanya jika ada, dan / atau jenis latihan yang diperlukan untuk memperbaiki kelemahannya.</p>
+      {hr.training.map((line, index) => <input key={index} aria-label={`Training ${index + 1}`} disabled={locked} value={line} maxLength={200} placeholder={`${index + 1})`} onChange={(event) => set({ training: hr.training.map((old, at) => at === index ? event.target.value : old) })} className={field} />)}
+      <p className={head}>Bahagian 6 · Penilaian Perancangan Kerjaya / Penggantian</p>{ticks('career', CAREER, CAREER_MS)}
+      <p className={head}>Bahagian 7 · Cadangan</p>{ticks('proposals', PROPOSALS, PROPOSALS_MS)}
+      <label className="block text-sm font-semibold text-slate-600">Nama jawatan baru<input disabled={locked} value={hr.newTitle} onChange={(event) => set({ newTitle: event.target.value })} className={`${field} mt-1.5`} /></label>
+      <label className="block text-sm font-semibold text-slate-600">Justifikasi cadangan<textarea disabled={locked} rows={2} value={hr.reason} onChange={(event) => set({ reason: event.target.value })} className={`${field} mt-1.5`} /></label>
       {!locked && <p className="text-xs text-slate-500">Current pay comes from the staff record. Proposed basic salary = current + increment (after all raters are done). You can type over any figure.</p>}
-      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-slate-500"><th className="py-1">RM</th><th className="px-1">Current</th><th className="px-1">Proposed</th></tr></thead><tbody>{PAY_ROWS.map((row) => <tr key={row}><td className="py-1 pr-2">{row}</td>{(['now', 'next'] as const).map((key) => <td key={key} className="px-1"><input type="number" min="0" aria-label={`${row} ${key === 'now' ? 'current' : 'proposed'}`} disabled={locked} value={pay[key][row] || ''} onChange={(event) => set({ [key]: { ...hr[key], [row]: event.target.value } })} className={`${field} min-w-24 py-1.5`} /></td>)}</tr>)}<tr className="font-bold"><td className="py-1.5">Total</td><td className="px-2">{two(payTotal(now))}</td><td className="px-2">{two(payTotal(next))}</td></tr></tbody></table></div>
+      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-slate-500"><th className="py-1">RM</th><th className="px-1">SEMASA</th><th className="px-1">CADANGAN</th></tr></thead><tbody>{PAY_ROWS.map((row, index) => <tr key={row}><td className="py-1 pr-2">{PAY_MS[index]}</td>{(['now', 'next'] as const).map((key) => <td key={key} className="px-1"><input type="number" min="0" aria-label={`${row} ${key === 'now' ? 'current' : 'proposed'}`} disabled={locked} value={pay[key][row] || ''} onChange={(event) => set({ [key]: { ...hr[key], [row]: event.target.value } })} className={`${field} min-w-24 py-1.5`} /></td>)}</tr>)}<tr className="font-bold"><td className="py-1.5">JUMLAH</td><td className="px-2">{two(payTotal(now))}</td><td className="px-2">{two(payTotal(next))}</td></tr></tbody></table></div>
       {!locked && <div className="flex flex-wrap items-center gap-3"><button type="button" disabled={busy || !all} onClick={() => { void onAction('appraisal_send', { hr: { ...hr, position, now, next } }).then((ok) => { if (ok) window.scrollTo({ top: 0 }); }); }} className={main}>Send to directors</button><button type="button" disabled={busy} onClick={() => void save()} className={plain}>Save draft</button>{!all ? <span className="text-sm text-slate-500">All raters must finish first.</span> : saved ? <span className="text-sm text-emerald-600">Draft saved ✓</span> : null}</div>}
     </section>
 
     {(stage === 'director' || stage === 'completed') && <section className={`${card} space-y-3`}>
-      <p className={head}>Part 8 · Confirmed by directors</p>
-      {directors.map((director, index) => { const approval = approvals[index]; return <div key={director.id} className="rounded-xl border border-[#dce4ed] p-3 text-sm"><p className="font-semibold">{index + 1}. {name(director.id)} <span className="font-normal text-slate-500">· {director.office}</span></p><p className="text-slate-500">{approval ? `Signed and confirmed ${approval.at}${approval.comment ? ` · Comment: ${approval.comment}` : ''}` : stage === 'director' && index === approvals.length ? 'Their turn now' : 'Waiting'}</p>{approval?.signature && <img src={approval.signature} alt={`Signature of ${name(director.id)}`} className="mt-1 h-14" />}</div>; })}
+      <p className={head}>Bahagian 8 · Disahkan oleh Ketua Jabatan, Pengurus Besar dan Komen Sumber Manusia</p>
+      {directors.map((director, index) => { const approval = approvals[index]; return <div key={director.id} className="rounded-xl border border-[#dce4ed] p-3 text-sm"><p className="font-semibold">{index + 1}. {name(director.id)} <span className="font-normal text-slate-500">· {OFFICE_MS[director.office] || director.office}</span></p><p className="text-slate-500">{approval ? `Signed and confirmed ${approval.at}${approval.comment ? ` · Komen: ${approval.comment}` : ''}` : stage === 'director' && index === approvals.length ? 'Their turn now' : 'Waiting'}</p>{approval?.signature && <img src={approval.signature} alt={`Signature of ${name(director.id)}`} className="mt-1 h-14" />}</div>; })}
       {role === 'director' && stage === 'director' && turn && <div className="space-y-2 rounded-xl bg-slate-50 p-4"><p className="text-sm">Your turn, <b>{name(turn.id)}</b></p>
-        <textarea aria-label="Director comment" rows={2} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Comment (required to return)" className={field} />
+        <textarea aria-label="Director comment" rows={2} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Komen (required to return)" className={field} />
         <div className="flex flex-wrap gap-3"><button type="button" disabled={busy} onClick={() => setSigning(true)} className={main}>Sign and confirm</button>
           <button type="button" disabled={busy || !comment.trim()} onClick={() => void onAction('appraisal_return', { comment: comment.trim() })} className={plain}>Return to HR</button></div></div>}
     </section>}
-    {signing && turn && <SignaturePad title={`Signature · ${name(turn.id)}`} onClose={() => setSigning(false)} onDone={(signature) => { setSigning(false); void onAction('appraisal_sign', { comment: comment.trim(), signature }).then((ok) => { if (ok) setComment(''); }); }} />}
+    {signing && turn && <SignaturePad title={`Signature · ${name(turn.id)}`} onClose={() => setSigning(false)} onDone={(picture) => { setSigning(false); setSignature(picture); }} />}
+    {signature && turn && <div role="dialog" aria-modal="true" aria-label="Confirm signature" className="fixed inset-0 z-50 grid place-items-center bg-slate-900/60 p-4">
+      <div className="max-h-full w-full max-w-lg space-y-3 overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl">
+        <h3 className="font-semibold">Confirm your signature</h3>
+        <p className="text-sm text-slate-500">{name(turn.id)} · {staffName} · {record.period}</p>
+        <img src={signature} alt="Your signature" className="w-full rounded-2xl border-2 border-dashed border-[#dce4ed]" />
+        {comment.trim() && <p className="text-sm">Komen: {comment.trim()}</p>}
+        <p className="text-sm text-slate-500">Check it first. It cannot be changed after you confirm.</p>
+        <button type="button" disabled={busy} onClick={() => { const picture = signature; setSignature(''); void onAction('appraisal_sign', { comment: comment.trim(), signature: picture }).then((ok) => { if (ok) setComment(''); }); }} className={`${main} w-full`}>Confirm and submit</button>
+        <div className="flex gap-3"><button type="button" onClick={() => { setSignature(''); setSigning(true); }} className={`${plain} flex-1`}>Sign again</button><button type="button" onClick={() => setSignature('')} className={`${plain} flex-1`}>Cancel</button></div>
+      </div>
+    </div>}
   </div>;
 }

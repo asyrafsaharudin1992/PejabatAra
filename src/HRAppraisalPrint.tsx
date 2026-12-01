@@ -1,11 +1,8 @@
-import type { AppraisalForm } from './lib/appraisalForms';
+import { raterTitle, type AppraisalForm } from './lib/appraisalForms';
 import { RATES, increment, partScore, rowsFor } from './lib/appraisalScore';
-import { CAREER, PAY_ROWS, PROPOSALS, payTotal, type Approval, type HrPart } from './lib/appraisalFlow';
+import { CAREER, PAY_ROWS, PROPOSALS, payTotal, type Approval, type HrPart, CAREER_MS, PAY_MS, PROPOSALS_MS } from './lib/appraisalFlow';
 
 // The printed appraisal (Print > Save as PDF), laid out like HR's paper form: Bahagian 1, 2 (one sheet per rater), 3, 4, 6, 7 and 8, in the form's own Malay wording.
-const CAREER_MS = ['Perlukan demosi penggantian jawatan', 'Tidak menguasai jawatan, perlu menjalani latihan dan pemerhatian atau sama ada untuk pertimbangan', 'Bersedia untuk kenaikan pangkat ( Rujuk Bahagian 7 )'];
-const PROPOSALS_MS = ['Kenaikan gaji', 'Penyelarasan gaji', '* Pengesahan', '* Kenaikan pangkat'];
-const PAY_MS = ['GAJI POKOK', '- JAWATAN', '- KERJA / PETROL', '- TELEFON', '- SHIFT', '- MAKANAN', '- KHAS', '- LAIN-LAIN', 'FI PENGARAH'];
 const LABEL: Record<string, string> = { prestasi: 'PRESTASI', ilmu: 'ILMU', ciri: 'CIRI-CIRI PERIBADI' };
 const BANDS: [string, string, number, number][] = [['Melebihi piawaian kerja', '100 - 81%', 80, 101], ['Menepati Piawaian Kerja', '80 - 61%', 60, 80], ['Perlu Penambahbaikan', '60 - 51%', 50, 60], ['Prestasi kurang memuaskan', '50 - 21%', 20, 50], ['Prestasi yang tidak memuaskan', '20 - 0%', -1, 20]];
 const FORM_TITLE: Record<string, string> = { 'Clinic Assistant': 'BUKAN EKSEKUTIF (PEMBANTU KLINIK)', 'Admin Clinical': 'BUKAN EKSEKUTIF (ADMIN KLINIKAL)' };
@@ -45,8 +42,9 @@ export function AppraisalDocument({ form, data, name, jobTitle }: { form: Apprai
     <div className="ap-bar">BAHAGIAN 1: MAKLUMAT PEKERJA</div>
     <div className="ap-box"><table><tbody><tr><td>Nama: <b>{data.staffName}</b></td><td>No. Pekerja: <b>{data.code}</b></td></tr><tr><td>Cawangan: {data.company === 'SK' ? 'Seri Kembangan' : data.company === 'KJ' ? 'Kajang' : data.company}</td><td>Jawatan: {data.designation}</td></tr><tr><td>Tempoh penilaian: {data.period}</td><td /></tr></tbody></table></div>
     {raters.map(({ part, id, marks }, at) => <div key={`${part}:${id}`} className={at ? 'ap-new' : undefined}>
-      <div className="ap-bar">BAHAGIAN 2: MAKLUMAT PENILAI &amp; PENILAIAN PRESTASI (BAHAGIAN {part})</div>
+      <div className="ap-bar">BAHAGIAN 2: MAKLUMAT PENILAI &amp; PENILAIAN PRESTASI</div>
       <div className="ap-box" style={{ breakInside: 'auto' }}><p style={{ margin: '0 0 1.5mm' }}>Nama penilai: <b>{name(id)}</b><br />Jawatan: {jobTitle(id)}</p>
+        <p style={{ margin: '0 0 1.5mm' }}><b>{part}) {raterTitle(form, part)}</b></p>
         <table className="ap-grid ap-marks"><thead><tr><th style={{ textAlign: 'left' }}>FAKTOR DINILAI</th><th>Cemerlang</th><th>Baik</th><th>Memuaskan</th><th>Kurang Memuaskan</th></tr></thead><tbody>
           {form[part].flatMap(([group, title, text], index) => [...(form[part][index - 1]?.[0] !== group ? [<tr key={`g${index}`}><td colSpan={5}><b>{group === 'prestasi' ? 'PRESTASI KERJA' : LABEL[group]}</b></td></tr>] : []),
             <tr key={index}><td><b>({index + 1}) {title}</b><br />{text}</td>{[4, 3, 2, 1].map((value) => <td key={value} style={{ textAlign: 'center', verticalAlign: 'middle', width: '17mm' }}><span className={marks[index] === value ? 'ap-ring' : 'ap-num'}>{value}</span></td>)}</tr>])}

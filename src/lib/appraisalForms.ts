@@ -2,6 +2,10 @@
 export type AppraisalGroup = 'prestasi' | 'ilmu' | 'ciri';
 export type AppraisalItem = [AppraisalGroup, string, string];
 export type AppraisalForm = { label: string; type: 'eksekutif' | 'bukan'; A: AppraisalItem[]; B: AppraisalItem[] };
+// The heading of each rater's section, as the Word forms print it (the executive form has none, so it follows the clinic assistant's).
+export const raterTitle = (form: AppraisalForm, part: 'A' | 'B') => form.label === 'Admin Clinical'
+  ? part === 'A' ? 'PENILAIAN PEMBANTU KLINIK' : 'PENILAIAN RAKAN SEJAWAT/PEGAWAI ATASAN'
+  : part === 'A' ? 'PENILAIAN RAKAN SEJAWAT' : 'PENILAIAN PEGAWAI ATASAN';
 export const APPRAISAL_FORMS: Record<'pembantu' | 'adminKlinikal' | 'eksekutif', AppraisalForm> = {
   pembantu: { label: "Clinic Assistant", type: "bukan",
     A: [

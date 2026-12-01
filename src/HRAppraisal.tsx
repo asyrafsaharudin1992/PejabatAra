@@ -4,6 +4,9 @@ import { card } from './AssessmentStaff';
 import { APPRAISAL_FORMS, type AppraisalForm } from './lib/appraisalForms';
 import { officeFetch } from './lib/officeApi';
 import { AppraisalRecord, type RecordData, type Role } from './HRAppraisalRecord';
+import { Pager, usePaged } from './Pager';
+import { dmy, reviewApi } from './lib/performanceReview';
+import type { ReviewReminder } from './lib/reviewReminders';
 
 // Office HR: assign an annual appraisal, pick every rater at that moment, follow the progress and do the HR part (also possible in the HR
 // officer's Individual Sign In). The marks and the directors' signatures are given in Individual Sign In.
@@ -27,7 +30,7 @@ const suggested = (person: Person, form: FormKey, staff: Person[]) => {
   return boss && boss.id !== person.id ? [boss.id] : [];
 };
 
-export default function HRAppraisal({ staff }: { staff: Person[] }) {
+export default function HRAppraisal({ staff, reminders, onReminders }: { staff: Person[]; reminders: ReviewReminder[] | null; onReminders: () => Promise<void> }) {
   const [list, setList] = useState<Item[] | null>(null);
   const [draft, setDraft] = useState<Draft>(blank);
   const [checking, setChecking] = useState(false);
@@ -52,7 +55,7 @@ export default function HRAppraisal({ staff }: { staff: Person[] }) {
   const move = (index: number, step: number) => { const next = [...draft.superiors]; [next[index], next[index + step]] = [next[index + step], next[index]]; change({ superiors: next }); };
   const assign = async () => {
     setBusy(true); setError('');
-    try { const result = await call('assign', { ...draft, period: draft.period.trim(), peers: draft.peers.filter(Boolean), superiors: draft.superiors.filter(Boolean) }); setList(result.items); setDraft({ ...blank(), period: draft.period.trim() }); setChecking(false); }
+    try { const result = await call('assign', { ...draft, period: draft.period.trim(), peers: draft.peers.filter(Boolean), superiors: draft.superiors.filter(Boolean) }); setList(result.items); setDraft({ ...blank(), period: draft.period.trim() }); setChecking(false); void onReminders(); }
     catch (cause) { setError(message(cause)); }
     setBusy(false);
   };
@@ -60,7 +63,7 @@ export default function HRAppraisal({ staff }: { staff: Person[] }) {
   const remove = async (item: Item) => {
     if (!window.confirm(`Delete the appraisal of ${item.staffName} (${item.period})? All marks given are deleted too.`)) return;
     setBusy(true); setError('');
-    try { setList((await call('delete', { id: item.id })).items); if (draft.id === item.id) setDraft(blank()); }
+    try { setList((await call('delete', { id: item.id })).items); if (draft.id === item.id) setDraft(blank()); void onReminders(); }
     catch (cause) { setError(message(cause)); }
     setBusy(false);
   };
@@ -80,7 +83,9 @@ export default function HRAppraisal({ staff }: { staff: Person[] }) {
     <button type="button" onClick={() => change({ [part]: [...draft[part], ''] })} className="text-sm font-semibold text-[#0b587b]">+ add {part === 'peers' ? peerWord : bossWord}</button>
   </div>;
   const questions = (part: 'A' | 'B') => <details className="rounded-xl border border-[#dce4ed] p-3"><summary className="cursor-pointer text-sm font-semibold">View Part {part} questions · {form.label} ({form[part].length} items, rated 4–1)</summary>
-    <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm">{form[part].map(([group, title, text]) => <li key={`${group}${title}`}><b>{title}</b> <span className="text-xs uppercase text-slate-400">{group === 'ciri' ? 'personal qualities' : group === 'ilmu' ? 'knowledge' : 'performance'}</span><br /><span className="text-slate-500">{text}</span></li>)}</ol></details>;
+    <ol className="mt-2 space-y-2 text-sm">{form[part].map(([group, title, text], index) => <li key={`${group}${title}`}>
+      {form[part][index - 1]?.[0] !== group && <p className={`mb-2 text-xs font-bold uppercase tracking-wider text-[#0b587b] ${index ? 'mt-4' : ''}`}>{group === 'ciri' ? 'Ciri-ciri Peribadi' : group === 'ilmu' ? 'Ilmu' : 'Prestasi Kerja'}</p>}
+      <b>{index + 1}. {title}</b><br /><span className="text-slate-500">{text}</span></li>)}</ol></details>;
 
   const progress = (raters: Rater[], ordered = false) => <ul className="mt-0.5">{raters.map((rater, index) => <li key={rater.id}>{ordered ? `${index + 1}. ` : ''}{rater.name} <span className={rater.done ? 'font-semibold text-emerald-600' : 'text-slate-400'}>{rater.done ? '✓ Submitted' : '· waiting'}</span></li>)}</ul>;
   const act = async (action: string, body: Record<string, unknown>) => {
@@ -90,11 +95,30 @@ export default function HRAppraisal({ staff }: { staff: Person[] }) {
     catch (cause) { setError(message(cause)); setBusy(false); return false; }
   };
   const close = () => { setOpen(null); setError(''); window.scrollTo({ top: 0 }); call('list').then((result) => setList(result.items)).catch((cause) => setError(message(cause))); };
+  // Whose yearly appraisal is coming (from the confirmation date, or a reminder HR added), until it is assigned here.
+  const due = (reminders || []).filter((item) => ['overdue', 'due', 'upcoming'].includes(item.status) && item.daysUntil <= 90);
+  const pages = usePaged(due, 10, '');
+  const assignDue = (item: ReviewReminder) => { const who = person(item.employeeId); if (!who) return setError('This staff member is not in the staff list.'); setError(''); const key = formFor(who.designation); setDraft({ ...blank(), staffId: who.id, form: key, period: `Annual ${item.dueOn.slice(0, 4)}`, superiors: suggested(who, key, staff) }); setChecking(false); window.scrollTo({ top: 0 }); };
+  const doneOutside = async (item: ReviewReminder) => {
+    if (!window.confirm(`Mark the appraisal of ${item.fullName} (due ${dmy(item.dueOn)}) as done outside this page?`)) return;
+    setBusy(true); setError('');
+    try { await (item.source === 'automatic' ? reviewApi('action=hr_reminder_manual', { employeeId: item.employeeId, periodLabel: item.periodLabel, dueOn: item.dueOn }) : reviewApi('action=hr_reminder_state', { id: item.id, state: 'complete' })); await onReminders(); }
+    catch (cause) { setError(message(cause)); }
+    setBusy(false);
+  };
   const alert = error && <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>;
   if (open) return <div className="space-y-4">{alert}<AppraisalRecord key={`${open.record.id}:${open.record.stage}`} data={open.record} role={open.role} busy={busy} onAction={act} onClose={close} />{alert}</div>;
 
   return <div className="space-y-5">
     {alert}
+    {due.length > 0 && <section className={card}>
+      <h3 className="text-lg font-semibold">Due for appraisal ({due.length})</h3>
+      <ul className="mt-2 divide-y divide-slate-100">{pages.rows.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
+        <div className="min-w-0"><p className="font-semibold">{item.fullName}</p><p className="text-slate-500">{item.company} · {item.employeeCode} · due {dmy(item.dueOn)} <span className={item.daysUntil < 0 ? 'font-semibold text-rose-600' : ''}>· {item.daysUntil < 0 ? `${-item.daysUntil} days overdue` : item.daysUntil === 0 ? 'today' : `in ${item.daysUntil} days`}</span></p></div>
+        <div className="flex gap-2"><button type="button" disabled={busy} onClick={() => assignDue(item)} className="rounded-lg bg-[#0b587b] px-3 py-2 text-xs font-semibold text-white">Assign</button><button type="button" disabled={busy} onClick={() => void doneOutside(item)} className="px-2 py-1 text-xs font-semibold text-emerald-700">Done manually</button></div>
+      </li>)}</ul>
+      <Pager page={pages.page} pages={pages.pages} total={pages.total} onPage={pages.setPage} />
+    </section>}
     <section className={card}>
       <h3 className="text-lg font-semibold">{draft.id ? 'Edit appraisal' : 'Assign annual appraisal'}</h3>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">

@@ -17,6 +17,8 @@ export function addReviewMonths(value: string, months: number): string {
   return target.toISOString().slice(0, 10);
 }
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+// Annual appraisal reminders are listed in the Annual appraisal tab, not with the other reminders.
+export const isAnnualAppraisal = (label: string) => /annual|appraisal|yearly|tahunan/i.test(label);
 const labelKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 export const isProbationAssessment = (label: string) => !/annual|appraisal|yearly|tahunan|\bPIP\b|follow.?up/i.test(label) && /probation|evaluation|assessment|performance|month|week|minggu|penilaian/i.test(label);
 export const isCaReviewPerson = (designation = '') => /^(CLINIC ASSISTANT(?:\s*\([^)]*\))?|PEMBANTU KLINIK)$/i.test(designation.trim());

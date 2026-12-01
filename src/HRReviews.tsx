@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { isProbationAssessment } from './lib/reviewReminders';
+import { isAnnualAppraisal, isProbationAssessment } from './lib/reviewReminders';
 import { formName, useFormText } from './lib/reviewFormText';
 import { SubTabs } from './SubTabs';
 import { Printer, Search, Send } from 'lucide-react';
@@ -59,7 +59,10 @@ export function HRReviews({ onError, reportOnly = false }: { onError: (message: 
   useEffect(() => { if (!reportOnly) void loadReminders(); }, []);
   // Reviews a supervisor or Admin Klinikal has submitted that HR has not received yet: a red number on the View Report tab (the menu number is the same count).
   const newReviews = (list || []).filter((item) => item.status === 'submitted' && !item.hrReceivedOn).length;
-  const dueReminders = (reminders || []).filter((item) => item.status === 'due' || item.status === 'overdue').length;
+  const annual = reminders && reminders.filter((item) => isAnnualAppraisal(item.periodLabel));
+  const others = reminders && reminders.filter((item) => !isAnnualAppraisal(item.periodLabel));
+  const countDue = (items: ReviewReminder[] | null) => (items || []).filter((item) => item.status === 'due' || item.status === 'overdue').length;
+  const dueReminders = countDue(others), dueAppraisals = countDue(annual);
 
   useEffect(() => {
     officeFetch('/api/status?resource=hr&action=employees').then((response) => response.json()).then((result) => setStaff((result.employees || []).filter((person: Person) => person.status === 'Active').sort((a: Person, b: Person) => a.fullName.localeCompare(b.fullName)))).catch(() => setStaff([]));
@@ -117,12 +120,12 @@ export function HRReviews({ onError, reportOnly = false }: { onError: (message: 
 
   return <div className="review-compact mx-auto max-w-[1500px] space-y-5">
     {!reportOnly && <section className="ara-hero rounded-[30px] p-7 text-white sm:p-9"><p className="text-xs font-bold uppercase tracking-[0.22em] text-[#70d8fa]">Office HR · Klinik ARA 24 Jam</p><h2 className="mt-3 text-3xl font-semibold tracking-tight">Performance Reviews</h2><p className="mt-2 max-w-2xl leading-7 text-[#b9cfdd]">Reviews submitted by CEO, CFO, COO, CHRO and Clinical Admin. Record when HR received each one.</p></section>}
-    {!reportOnly && <SubTabs label="Performance reviews" idPrefix="review" active={tab} onSelect={setTab} tabs={[{ id: 'assign', label: 'Assign Review', short: 'Assign' }, { id: 'reports', label: 'View Report', short: 'Report', badge: newReviews }, { id: 'reminders', label: 'Reminder', badge: dueReminders }, { id: 'templates', label: 'Templates', short: 'Templates' }, { id: 'samples', label: 'Review samples', short: 'Samples' }, { id: 'locum', label: 'Locum interview', short: 'Locum' }, { id: 'appraisal', label: 'Annual appraisal', short: 'Annual' }]} />}
-    {tab === 'appraisal' && <Suspense fallback={null}><Appraisal staff={staff} /></Suspense>}
+    {!reportOnly && <SubTabs label="Performance reviews" idPrefix="review" active={tab} onSelect={setTab} tabs={[{ id: 'assign', label: 'Assign Review', short: 'Assign' }, { id: 'reports', label: 'View Report', short: 'Report', badge: newReviews }, { id: 'reminders', label: 'Reminder', badge: dueReminders }, { id: 'templates', label: 'Templates', short: 'Templates' }, { id: 'samples', label: 'Review samples', short: 'Samples' }, { id: 'locum', label: 'Locum interview', short: 'Locum' }, { id: 'appraisal', label: 'Annual appraisal', short: 'Annual', badge: dueAppraisals }]} />}
+    {tab === 'appraisal' && <Suspense fallback={null}><Appraisal staff={staff} reminders={annual} onReminders={loadReminders} /></Suspense>}
     {tab === 'samples' && <HRReviewSamples templates={(templates || []).filter((template) => !template.archived)} onEditTemplate={(id) => { setOpenTemplate(id); setTab('templates'); }} />}
     {tab === 'locum' && <section className={card}><LocumInterview interviewer="" onError={onError} api={(action, body) => officeFetch(`/api/status?resource=hr&action=${action}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}).then((response) => response.json())} /></section>}
     {tab === 'templates' && <HRReviewTemplates templates={templates} onReload={loadTemplates} onError={onError} openId={openTemplate} onOpened={() => setOpenTemplate('')} />}
-    {tab === 'reminders' && <HRReviewReminders reminders={reminders} notSetUp={remindersNotSetUp} settings={reviewSettings} settingsVersion={settingsVersion} settingsNotSetUp={settingsNotSetUp} staff={staff} onReload={loadReminders} onError={onError}
+    {tab === 'reminders' && <HRReviewReminders reminders={others} notSetUp={remindersNotSetUp} settings={reviewSettings} settingsVersion={settingsVersion} settingsNotSetUp={settingsNotSetUp} staff={staff} onReload={loadReminders} onError={onError}
       onAssign={(item) => { setAssign({ formType: isProbationAssessment(item.periodLabel) ? 'assistant' : 'standard', templateId: '', candidateName: '', candidatePosition: '', candidateCompany: '', employeeId: item.employeeId, assessorId: '', periodLabel: item.periodLabel, periodStart: item.periodStart || '', periodEnd: item.dueOn, remarks: item.notes }); setTab('assign'); setNotice(isProbationAssessment(item.periodLabel) ? 'Reminder details filled in. A probation assessment uses Review 2 (Penilaian Bulanan Pembantu Klinik). Choose the supervisor and assign the review.' : 'Reminder details filled in. Choose the supervisor and assign the review.'); window.scrollTo({ top: 0 }); }}
       onView={(id) => { setSelected(id); setTab('reports'); window.scrollTo({ top: 0 }); }} />}
     {tab === 'assign' && <section id="review-panel-assign" role="tabpanel" aria-labelledby="review-tab-assign" className={card}>

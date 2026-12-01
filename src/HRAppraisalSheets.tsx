@@ -1,17 +1,18 @@
 import { card } from './AssessmentStaff';
-import type { AppraisalForm } from './lib/appraisalForms';
+import { raterTitle, type AppraisalForm } from './lib/appraisalForms';
 
 // The screen where one rater gives marks (opened from Announcements for Part A, Performance Review for Part B).
 const main = 'rounded-xl bg-[#0b587b] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-40';
 const plain = 'rounded-xl border border-[#dce4ed] px-4 py-2.5 text-sm font-semibold text-slate-600 disabled:opacity-40';
-const LEVELS = [[4, 'Excellent'], [3, 'Good'], [2, 'Satisfactory'], [1, 'Poor']] as const;
-const GROUPS = { prestasi: 'Work performance', ilmu: 'Knowledge', ciri: 'Personal qualities' };
+const LEVELS = [[4, 'Cemerlang'], [3, 'Baik'], [2, 'Memuaskan'], [1, 'Kurang Memuaskan']] as const;
+const GROUPS = { prestasi: 'Prestasi Kerja', ilmu: 'Ilmu', ciri: 'Ciri-ciri Peribadi' };
 
 export function AppraisalFill({ form, part, staffName, raterName, period, marks, done, busy, error, onMarks, onSave, onSubmit, onClose }: { form: AppraisalForm; part: 'A' | 'B'; staffName: string; raterName: string; period: string; marks: number[]; done: boolean; busy: boolean; error: string; onMarks: (marks: number[]) => void; onSave: () => void; onSubmit: () => void; onClose: () => void }) {
   const left = form[part].filter((_, index) => !marks[index]).length;
   return <section className={card}>
-    <h3 className="text-lg font-semibold">Annual appraisal · Part {part} · {form.label === 'Admin Clinical' ? (part === 'A' ? 'Rated by clinic assistants (subordinates)' : 'Rated by boss') : part === 'A' ? 'Peer rating' : 'Superior rating'}</h3>
+    <h3 className="text-lg font-semibold">{part}) {raterTitle(form, part)}</h3>
     <p className="text-sm leading-6 text-slate-500">Staff: <b>{staffName}</b> · Rater: <b>{raterName}</b> · {form.label} · {period}</p>
+    <p className="mt-2 text-sm leading-6">Sila bulatkan pada skor yang terbaik menerangkan penilaiannya.</p>
     <div className="mt-4 space-y-3">{form[part].map(([group, title, text], index) => <div key={index}>
       {form[part][index - 1]?.[0] !== group && <p className="mb-2 mt-4 text-xs font-bold uppercase tracking-wider text-[#0b587b]">{GROUPS[group]}</p>}
       <fieldset disabled={busy} className="rounded-xl border border-[#dce4ed] p-3 text-sm"><legend className="sr-only">{title}</legend><p className="font-semibold">{index + 1}. {title}</p><p className="text-slate-500">{text}</p>
