@@ -10,6 +10,8 @@ const fail = (status: number, message: string) => Object.assign(new Error(messag
 const text = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
 const isId = (value: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value || ''));
 const HR_OFFICER = /HR ADMINISTRATIVE OFFICER/i;
+// Who does the HR part when the HR officer is the one appraised (staff code); the CHRO if that person has left.
+const STAND_IN = 'ARASK0036';
 // Everything but the questions and the HR part, for lists.
 const LIST = 'id,employee_id,staff_name,employee_code,designation,company,form_key,period,stage,hr_officer_id,return_reason,created_at';
 const RATER = 'id,appraisal_id,employee_id,rater_name,job_title,part,seq,submitted_at';
@@ -96,6 +98,27 @@ function cleanHr(input: any): HrPart {
   };
 }
 
+// HR's part, done by the HR officer in Individual Sign In or in Office HR: keep a draft, or send the appraisal to the directors.
+const isHrWork = (action: string) => action === 'appraisal_hr_save' || action === 'appraisal_send';
+async function hrWork(db: any, row: any, action: string, body: any) {
+  if (row.stage !== 'hr') throw fail(409, 'This appraisal is not with HR now.');
+  const hr = cleanHr(body.hr);
+  if (action === 'appraisal_hr_save') { must(await db.from('hr_appraisals').update({ hr_part: hr, updated_at: now() }).eq('id', row.id).eq('stage', 'hr')); return; }
+  const raters = must(await db.from('hr_appraisal_raters').select('part,marks,submitted_at').eq('appraisal_id', row.id)) as any[];
+  const form = row.questions as AppraisalForm;
+  if (raters.some((item) => !item.submitted_at || !complete(form, item.part, item.marks))) throw fail(409, 'All raters must finish first.');
+  if (hr.position === undefined) throw fail(400, 'Choose the position rate.');
+  const directors = await findDirectors(db, row.employee_id);
+  // All three must be found; two when a director is the one appraised.
+  if (directors.length < DIRECTORS.length - (DIRECTORS.some(([title]) => title.test(row.designation)) ? 1 : 0)) throw fail(409, 'COO, CHRO or CEO not found in the staff list.');
+  const scoreA = partScore(form, 'A', raters.filter((item) => item.part === 'A').map((item) => item.marks)).total, scoreB = partScore(form, 'B', raters.filter((item) => item.part === 'B').map((item) => item.marks)).total;
+  const result = { scoreA, scoreB, total: scoreA + scoreB, rate: RATES[hr.position].rate, demerit: Number(hr.demerit) || 0, increment: increment(scoreA + scoreB, RATES[hr.position].rate, Number(hr.demerit) || 0) };
+  const sent = must(await db.from('hr_appraisals').update({ stage: 'director', hr_part: hr, result, sent_at: now(), returned_by: '', return_reason: '', updated_at: now() }).eq('id', row.id).eq('stage', 'hr').select('id')) as any[];
+  if (!sent.length) throw fail(409, 'This appraisal is not with HR now.');
+  must(await db.from('hr_appraisal_approvals').delete().eq('appraisal_id', row.id));
+  must(await db.from('hr_appraisal_approvals').insert(directors.map((item, index) => ({ appraisal_id: row.id, seq: index + 1, employee_id: item.id, director_name: item.name, job_title: item.designation, office: item.office }))));
+}
+
 // ---- Individual Sign In
 export async function appraisalStaffAction(req: any, res: any, db: any, staff: { id: string }, action: string, body: any) {
   const me = must(await db.from('hr_employees').select('id,full_name,status').eq('assessment_staff_id', staff.id).maybeSingle()) as any;
@@ -166,24 +189,9 @@ export async function appraisalStaffAction(req: any, res: any, db: any, staff: {
   if (!officer && !director) throw fail(403, 'Access restricted.');
   if (req.method === 'GET' && action === 'appraisal_get') return await reply();
 
-  if (req.method === 'POST' && (action === 'appraisal_hr_save' || action === 'appraisal_send')) {
+  if (req.method === 'POST' && isHrWork(action)) {
     if (!officer) throw fail(403, 'Only the HR officer does this part.');
-    if (row.stage !== 'hr') throw fail(409, 'This appraisal is not with HR now.');
-    const hr = cleanHr(body.hr);
-    if (action === 'appraisal_hr_save') { must(await db.from('hr_appraisals').update({ hr_part: hr, updated_at: now() }).eq('id', row.id).eq('stage', 'hr')); return await reply(); }
-    const raters = must(await db.from('hr_appraisal_raters').select('part,marks,submitted_at').eq('appraisal_id', row.id)) as any[];
-    const form = row.questions as AppraisalForm;
-    if (raters.some((item) => !item.submitted_at || !complete(form, item.part, item.marks))) throw fail(409, 'All raters must finish first.');
-    if (hr.position === undefined) throw fail(400, 'Choose the position rate.');
-    const directors = await findDirectors(db, row.employee_id);
-    // All three must be found; two when a director is the one appraised.
-    if (directors.length < DIRECTORS.length - (DIRECTORS.some(([title]) => title.test(row.designation)) ? 1 : 0)) throw fail(409, 'COO, CHRO or CEO not found in the staff list.');
-    const scoreA = partScore(form, 'A', raters.filter((item) => item.part === 'A').map((item) => item.marks)).total, scoreB = partScore(form, 'B', raters.filter((item) => item.part === 'B').map((item) => item.marks)).total;
-    const result = { scoreA, scoreB, total: scoreA + scoreB, rate: RATES[hr.position].rate, demerit: Number(hr.demerit) || 0, increment: increment(scoreA + scoreB, RATES[hr.position].rate, Number(hr.demerit) || 0) };
-    const sent = must(await db.from('hr_appraisals').update({ stage: 'director', hr_part: hr, result, sent_at: now(), returned_by: '', return_reason: '', updated_at: now() }).eq('id', row.id).eq('stage', 'hr').select('id')) as any[];
-    if (!sent.length) throw fail(409, 'This appraisal is not with HR now.');
-    must(await db.from('hr_appraisal_approvals').delete().eq('appraisal_id', row.id));
-    must(await db.from('hr_appraisal_approvals').insert(directors.map((item, index) => ({ appraisal_id: row.id, seq: index + 1, employee_id: item.id, director_name: item.name, job_title: item.designation, office: item.office }))));
+    await hrWork(db, row, action, body);
     return await reply();
   }
 
@@ -207,8 +215,8 @@ export async function appraisalStaffAction(req: any, res: any, db: any, staff: {
   throw fail(404, 'Unknown appraisal action.');
 }
 
-// ---- Office HR: assign, change the raters, follow the progress, delete. The office account is shared, so the appraisal of the HR officer
-// is never opened here.
+// ---- Office HR: assign, change the raters, follow the progress, delete, and do the HR part. The office account is shared, so the appraisal
+// of the HR officer is never opened here.
 export async function appraisalHandler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
   try {
@@ -231,10 +239,11 @@ export async function appraisalHandler(req: any, res: any) {
       }) };
     };
     if (req.method === 'GET' && action === 'list') return res.status(200).json(await list());
-    if (req.method === 'GET' && action === 'get') {
-      const row = await loadAppraisal(db, req.query.id);
+    if (req.method === 'GET' && action === 'get' || req.method === 'POST' && isHrWork(action)) {
+      let row = await loadAppraisal(db, req.method === 'GET' ? req.query.id : body.id);
       if (HR_OFFICER.test(row.designation)) throw fail(403, 'The HR officer’s own appraisal is opened in Individual Sign In only.');
-      return res.status(200).json({ record: await fullRecord(db, row, false), role: 'view' });
+      if (req.method === 'POST') { await hrWork(db, row, action, body); row = await loadAppraisal(db, row.id); }
+      return res.status(200).json({ record: await fullRecord(db, row, true), role: row.stage === 'hr' ? 'hr' : 'view' });
     }
     if (req.method === 'POST' && action === 'delete') {
       const row = await loadAppraisal(db, body.id);
@@ -258,9 +267,10 @@ export async function appraisalHandler(req: any, res: any) {
       if (!person || !everyone.every((id) => byId.has(id))) throw fail(400, 'Choose active staff only.');
       const noSignIn = everyone.map((id) => byId.get(id)).filter((item) => !item.assessment_staff_id);
       if (noSignIn.length) throw fail(400, `No individual sign-in yet: ${noSignIn.map((item) => item.full_name).join(', ')}.`);
-      // The HR officer does the HR part; the CHRO does it when the HR officer is the one appraised.
-      const active = must(await db.from('hr_employees').select('id,designation').eq('status', 'Active')) as any[];
+      // The HR officer does the HR part; the stand-in does it when the HR officer is the one appraised.
+      const active = must(await db.from('hr_employees').select('id,employee_code,designation,assessment_staff_id').eq('status', 'Active')) as any[];
       const officer = (!HR_OFFICER.test(person.designation || '') && active.find((item) => item.id !== staffId && HR_OFFICER.test(item.designation || '')))
+        || active.find((item) => item.id !== staffId && item.employee_code === STAND_IN && item.assessment_staff_id)
         || active.find((item) => item.id !== staffId && /^\s*CHRO\b/i.test(item.designation || ''));
       if (!officer) throw fail(409, 'No HR officer or CHRO found in the staff list.');
       const values = { form_key: formKey, period, hr_officer_id: officer.id, updated_at: now(), ...(existing?.form_key === formKey ? {} : { questions: form }) };

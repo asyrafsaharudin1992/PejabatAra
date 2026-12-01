@@ -3,10 +3,10 @@ import { ArrowDown, ArrowUp, Pencil, X } from 'lucide-react';
 import { card } from './AssessmentStaff';
 import { APPRAISAL_FORMS, type AppraisalForm } from './lib/appraisalForms';
 import { officeFetch } from './lib/officeApi';
-import { AppraisalRecord, type RecordData } from './HRAppraisalRecord';
+import { AppraisalRecord, type RecordData, type Role } from './HRAppraisalRecord';
 
-// Office HR: assign an annual appraisal, pick every rater at that moment, and follow the progress. The marks are given in Individual Sign In;
-// HR's own part and the directors' signatures are done there too.
+// Office HR: assign an annual appraisal, pick every rater at that moment, follow the progress and do the HR part (also possible in the HR
+// officer's Individual Sign In). The marks and the directors' signatures are given in Individual Sign In.
 type Person = { id: string; fullName: string; employeeCode: string; designation: string; company: string };
 type FormKey = keyof typeof APPRAISAL_FORMS;
 type Draft = { id: string; staffId: string; form: FormKey; period: string; peers: string[]; superiors: string[] };
@@ -33,7 +33,7 @@ export default function HRAppraisal({ staff }: { staff: Person[] }) {
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [open, setOpen] = useState<RecordData | null>(null);
+  const [open, setOpen] = useState<{ record: RecordData; role: Role } | null>(null);
   useEffect(() => { call('list').then((result) => setList(result.items)).catch((cause) => { setList([]); setError(message(cause)); }); }, []);
   const person = (id: string) => staff.find((item) => item.id === id);
   const name = (id: string) => person(id)?.fullName || 'Not found';
@@ -66,7 +66,7 @@ export default function HRAppraisal({ staff }: { staff: Person[] }) {
   };
   const view = async (item: Item) => {
     setBusy(true); setError('');
-    try { setOpen((await call(`get&id=${encodeURIComponent(item.id)}`)).record); window.scrollTo({ top: 0 }); }
+    try { setOpen(await call(`get&id=${encodeURIComponent(item.id)}`)); window.scrollTo({ top: 0 }); }
     catch (cause) { setError(message(cause)); }
     setBusy(false);
   };
@@ -83,10 +83,18 @@ export default function HRAppraisal({ staff }: { staff: Person[] }) {
     <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm">{form[part].map(([group, title, text]) => <li key={`${group}${title}`}><b>{title}</b> <span className="text-xs uppercase text-slate-400">{group === 'ciri' ? 'personal qualities' : group === 'ilmu' ? 'knowledge' : 'performance'}</span><br /><span className="text-slate-500">{text}</span></li>)}</ol></details>;
 
   const progress = (raters: Rater[], ordered = false) => <ul className="mt-0.5">{raters.map((rater, index) => <li key={rater.id}>{ordered ? `${index + 1}. ` : ''}{rater.name} <span className={rater.done ? 'font-semibold text-emerald-600' : 'text-slate-400'}>{rater.done ? '✓ Submitted' : '· waiting'}</span></li>)}</ul>;
-  if (open) return <AppraisalRecord data={open} role="view" busy={false} onAction={async () => false} onClose={() => { setOpen(null); window.scrollTo({ top: 0 }); }} />;
+  const act = async (action: string, body: Record<string, unknown>) => {
+    if (!open) return false;
+    setBusy(true); setError('');
+    try { setOpen(await call(action, { ...body, id: open.record.id })); setBusy(false); return true; }
+    catch (cause) { setError(message(cause)); setBusy(false); return false; }
+  };
+  const close = () => { setOpen(null); setError(''); window.scrollTo({ top: 0 }); call('list').then((result) => setList(result.items)).catch((cause) => setError(message(cause))); };
+  const alert = error && <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>;
+  if (open) return <div className="space-y-4">{alert}<AppraisalRecord key={`${open.record.id}:${open.record.stage}`} data={open.record} role={open.role} busy={busy} onAction={act} onClose={close} />{alert}</div>;
 
   return <div className="space-y-5">
-    {error && <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
+    {alert}
     <section className={card}>
       <h3 className="text-lg font-semibold">{draft.id ? 'Edit appraisal' : 'Assign annual appraisal'}</h3>
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -108,7 +116,7 @@ export default function HRAppraisal({ staff }: { staff: Person[] }) {
       {list && !list.length && <p className="mt-2 text-sm text-slate-500">None yet.</p>}
       <div className="mt-3 space-y-3">{(list || []).map((item) => <div key={item.id} className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[#dce4ed] p-3 text-sm">
         <div className="min-w-0 leading-6"><p className="font-semibold">{item.staffName}</p><p className="text-slate-500">{APPRAISAL_FORMS[item.form]?.label} · {item.period}</p><p className="font-semibold text-[#0b587b]">{item.status}</p><p className="mt-2 font-semibold">Part A</p>{progress(item.peers)}<p className="mt-2 font-semibold">Part B</p>{progress(item.superiors, true)}
-          {item.private ? <p className="mt-2 text-slate-500">HR officer’s own appraisal: opened in Individual Sign In only.</p> : <button type="button" disabled={busy} onClick={() => void view(item)} className={`${main} mt-3`}>View</button>}</div>
+          {item.private ? <p className="mt-2 text-slate-500">HR officer’s own appraisal: opened in Individual Sign In only.</p> : <button type="button" disabled={busy} onClick={() => void view(item)} className={`${main} mt-3`}>{item.stage === 'hr' ? 'Do HR part' : 'View'}</button>}</div>
         <div className="flex gap-2"><button type="button" aria-label="Edit" disabled={busy || !['rating', 'hr'].includes(item.stage)} onClick={() => edit(item)} className={small}><Pencil className="h-4 w-4" /></button><button type="button" aria-label="Delete" disabled={busy || item.stage === 'completed'} onClick={() => void remove(item)} className={small}><X className="h-4 w-4" /></button></div>
       </div>)}</div>
     </section>
