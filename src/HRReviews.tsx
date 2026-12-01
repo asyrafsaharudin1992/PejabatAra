@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { isProbationAssessment } from './lib/reviewReminders';
 import { formName, useFormText } from './lib/reviewFormText';
 import { SubTabs } from './SubTabs';
@@ -21,12 +21,15 @@ import { AREAS, LEVELS, ReviewFull, ReviewSummary, dmy, percentLabel, reviewApi,
 // "For HR use" box (received on, received by, remarks) from the paper form.
 const field = 'w-full rounded-xl border border-[#dce4ed] bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-[#0b587b] focus:ring-2 focus:ring-[#0b587b]/10';
 
+// Loaded only when HR opens the tab.
+const Appraisal = lazy(() => import('./HRAppraisal'));
+
 type Person = { id: string; fullName: string; employeeCode: string; designation: string; department: string; status: string; company: string };
 const blankAssign = () => ({ formType: 'standard' as 'standard' | 'assistant', templateId: '', candidateName: '', candidatePosition: '', candidateCompany: '', employeeId: '', assessorId: '', periodLabel: '3rd Month', periodStart: '', periodEnd: '', remarks: '' });
 
 export function HRReviews({ onError, reportOnly = false }: { onError: (message: string) => void; reportOnly?: boolean }) {
   useFormText();
-  const [tab, setTab] = useState<'assign' | 'reports' | 'reminders' | 'samples' | 'templates' | 'locum'>(reportOnly ? 'reports' : 'assign');
+  const [tab, setTab] = useState<'assign' | 'reports' | 'reminders' | 'samples' | 'templates' | 'locum' | 'appraisal'>(reportOnly ? 'reports' : 'assign');
   const [openTemplate, setOpenTemplate] = useState('');
   const [staff, setStaff] = useState<Person[]>([]);
   const [supervisors, setSupervisors] = useState<{ id: string; name: string; person?: string }[]>([]);
@@ -114,7 +117,8 @@ export function HRReviews({ onError, reportOnly = false }: { onError: (message: 
 
   return <div className="review-compact mx-auto max-w-[1500px] space-y-5">
     {!reportOnly && <section className="ara-hero rounded-[30px] p-7 text-white sm:p-9"><p className="text-xs font-bold uppercase tracking-[0.22em] text-[#70d8fa]">Office HR · Klinik ARA 24 Jam</p><h2 className="mt-3 text-3xl font-semibold tracking-tight">Performance Reviews</h2><p className="mt-2 max-w-2xl leading-7 text-[#b9cfdd]">Reviews submitted by CEO, CFO, COO, CHRO and Clinical Admin. Record when HR received each one.</p></section>}
-    {!reportOnly && <SubTabs label="Performance reviews" idPrefix="review" active={tab} onSelect={setTab} tabs={[{ id: 'assign', label: 'Assign Review', short: 'Assign' }, { id: 'reports', label: 'View Report', short: 'Report', badge: newReviews }, { id: 'reminders', label: 'Reminder', badge: dueReminders }, { id: 'templates', label: 'Templates', short: 'Templates' }, { id: 'samples', label: 'Review samples', short: 'Samples' }, { id: 'locum', label: 'Locum interview', short: 'Locum' }]} />}
+    {!reportOnly && <SubTabs label="Performance reviews" idPrefix="review" active={tab} onSelect={setTab} tabs={[{ id: 'assign', label: 'Assign Review', short: 'Assign' }, { id: 'reports', label: 'View Report', short: 'Report', badge: newReviews }, { id: 'reminders', label: 'Reminder', badge: dueReminders }, { id: 'templates', label: 'Templates', short: 'Templates' }, { id: 'samples', label: 'Review samples', short: 'Samples' }, { id: 'locum', label: 'Locum interview', short: 'Locum' }, { id: 'appraisal', label: 'Annual appraisal', short: 'Annual' }]} />}
+    {tab === 'appraisal' && <Suspense fallback={null}><Appraisal staff={staff} /></Suspense>}
     {tab === 'samples' && <HRReviewSamples templates={(templates || []).filter((template) => !template.archived)} onEditTemplate={(id) => { setOpenTemplate(id); setTab('templates'); }} />}
     {tab === 'locum' && <section className={card}><LocumInterview interviewer="" onError={onError} api={(action, body) => officeFetch(`/api/status?resource=hr&action=${action}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}).then((response) => response.json())} /></section>}
     {tab === 'templates' && <HRReviewTemplates templates={templates} onReload={loadTemplates} onError={onError} openId={openTemplate} onOpened={() => setOpenTemplate('')} />}

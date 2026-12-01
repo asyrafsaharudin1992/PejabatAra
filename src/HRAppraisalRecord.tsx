@@ -1,0 +1,109 @@
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Printer } from 'lucide-react';
+import { useReviewPrint } from './ReviewSheet';
+import { AppraisalDocument } from './HRAppraisalPrint';
+import { SignaturePad } from './pdfForm/SignaturePad';
+import { card } from './AssessmentStaff';
+import type { AppraisalForm } from './lib/appraisalForms';
+import { RATES, band, complete, increment, partScore } from './lib/appraisalScore';
+import { CAREER, PAY_ROWS, PROPOSALS, blankHr, payTotal, type Approval, type HrPart } from './lib/appraisalFlow';
+
+// One appraisal: HR's calculation, then the directors' confirmation. The HR officer edits at the HR stage, a director signs on their turn;
+// everyone else only reads.
+const field = 'w-full rounded-xl border border-[#dce4ed] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#0b587b] disabled:bg-slate-50';
+const main = 'rounded-xl bg-[#0b587b] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-40';
+const plain = 'rounded-xl border border-[#dce4ed] px-4 py-2.5 text-sm font-semibold text-slate-600 disabled:opacity-40';
+const head = 'text-sm font-bold uppercase tracking-wider text-[#0b587b]';
+const two = (value: number) => value.toFixed(2);
+export type Role = 'hr' | 'director' | 'view';
+export type RecordData = {
+  id: string; staffName: string; code: string; designation: string; company: string; period: string; stage: 'rating' | 'hr' | 'director' | 'completed'; form: AppraisalForm;
+  peers: string[]; superiors: string[]; marks: Record<string, number[]>; submitted: string[]; people: Record<string, { name: string; title: string }>; hr: Partial<HrPart>; payNow: Record<string, string> | null;
+  returned: { by: string; reason: string } | null; directors: { id: string; office: string; designation: string }[]; approvals: Approval[];
+};
+
+export function AppraisalRecord({ data: record, role, busy, onAction, onClose }: { key?: string; data: RecordData; role: Role; busy: boolean; onAction: (action: string, body: Record<string, unknown>) => Promise<boolean>; onClose: () => void }) {
+  const { form, staffName, code, company, designation, directors } = record;
+  const name = (id: string) => record.people[id]?.name || 'Not found';
+  const jobTitle = (id: string) => record.people[id]?.title || '';
+  const [comment, setComment] = useState('');
+  const [printing, setPrinting] = useState(false);
+  const [signing, setSigning] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useReviewPrint(printing, `Annual Appraisal - ${staffName} - ${record.period}`, () => setPrinting(false));
+  const marks = record.marks;
+  const [hr, setHr] = useState<HrPart>(() => ({ ...blankHr(), ...record.hr }));
+  const set = (next: Partial<HrPart>) => { setHr({ ...hr, ...next }); setSaved(false); };
+  const stage = record.stage, locked = !(role === 'hr' && stage === 'hr');
+  const done = (part: 'A' | 'B', ids: string[]) => ids.filter((id) => record.submitted.includes(`${part}:${id}`) && complete(form, part, marks[`${part}:${id}`]));
+  const a = done('A', record.peers), b = done('B', record.superiors), all = a.length === record.peers.length && b.length === record.superiors.length;
+  const scoreA = partScore(form, 'A', a.map((id) => marks[`A:${id}`])), scoreB = partScore(form, 'B', b.map((id) => marks[`B:${id}`])), total = scoreA.total + scoreB.total;
+  const position = hr.position ?? (/CLINIC ASSISTANT/i.test(designation) ? 3 : /RESIDENT/i.test(designation) ? 1 : 2);
+  // Pay now comes from the staff record; the proposed pay is the same with the increment added to the basic salary. HR can type over any figure,
+  // and what is on screen is kept when the appraisal goes to the directors.
+  const now: Record<string, string> = locked ? hr.now : { ...record.payNow, ...hr.now };
+  const basicNow = Number(now['Basic salary']) || 0;
+  const next: Record<string, string> = locked ? hr.next : { ...now, ...(all && basicNow ? { 'Basic salary': (basicNow + increment(total, RATES[position].rate, Number(hr.demerit) || 0)).toFixed(2) } : {}), ...hr.next };
+  const pay = { now, next };
+  const { rate, ceiling } = RATES[position], raise = increment(total, rate, Number(hr.demerit) || 0), salary = basicNow, over = Boolean(ceiling && salary && salary + raise > ceiling);
+  const approvals = record.approvals, turn = directors[approvals.length];
+  // Only what HR typed is saved as a draft, so the suggested figures keep following the staff record.
+  const save = async () => setSaved(await onAction('appraisal_hr_save', { hr: { ...hr, position } }));
+  const table = (part: 'A' | 'B', score: typeof scoreA, ids: string[], count: number) => <div>
+    <p className="text-sm font-semibold">If Part {part} is filled{locked ? '' : ` · ${ids.length}/${count} raters done${ids.length ? `: ${ids.map(name).join(', ')}` : ''}`}</p>
+    <div className="mt-1 overflow-x-auto"><table className="w-full text-sm"><tbody>{score.rows.map((row) => <tr key={row.label} className="border-b border-slate-100"><td className="py-1.5">{row.label}</td><td className="px-2 text-right text-slate-500">({row.got}) / ({row.full} × {row.raters}) × {row.weight}</td><td className="w-20 text-right font-semibold">{two(row.score)}%</td></tr>)}<tr><td className="py-1.5 font-semibold">Average total Part {part}</td><td /><td className="text-right font-bold">{two(score.total)} / {part === 'A' ? 30 : 70}</td></tr></tbody></table></div></div>;
+  const result = <div className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-500">Total A + B</p><p className="text-3xl font-bold text-[#0b587b]">{two(total)}%</p>{all && <p className="text-sm font-semibold">{band(total)}</p>}</div>;
+  const raiseLine = all ? <p className="text-sm leading-7">Salary increment: ({two(total)}% × RM{rate}) − RM{two(Number(hr.demerit) || 0)} = <b className="text-lg">RM{two(raise)}</b>{ceiling ? <span className="block text-slate-500">Salary ceiling for this position: RM{ceiling.toLocaleString('en-MY')}</span> : null}{over ? <span className="block font-semibold text-rose-600">New salary RM{two(salary + raise)} is above the ceiling. HR to check.</span> : null}</p> : <p className="text-sm text-slate-500">The increment is calculated after all raters are done.</p>;
+  const ticks = (key: 'career' | 'proposals', options: string[]) => <div className="space-y-1.5">{options.map((option) => <label key={option} className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" disabled={locked} checked={hr[key].includes(option)} onChange={(event) => set({ [key]: event.target.checked ? [...hr[key], option] : hr[key].filter((item) => item !== option) })} />{option}</label>)}</div>;
+
+  return <div className="space-y-5">
+    <section className={`${card} space-y-2`}><h3 className="text-lg font-semibold">{staffName}</h3><p className="text-sm text-slate-500">{form.label} · {record.period}</p>
+      <p className="flex flex-wrap gap-2 text-xs font-semibold">{[['rating', '1. Raters'], ['hr', '2. HR'], ['director', '3. Directors'], ['completed', 'Completed']].map(([id, text]) => <span key={id} className={`rounded-full px-3 py-1 ${stage === id ? 'bg-[#0b587b] text-white' : 'bg-slate-100 text-slate-500'}`}>{text}</span>)}</p>
+      <button type="button" onClick={onClose} className={plain}>Back to list</button></section>
+
+    {stage === 'completed' && <section className="rounded-2xl bg-emerald-50 p-4 text-emerald-800"><p className="text-lg font-bold">Completed ✓</p><p className="text-sm">Confirmed by all {directors.length} directors.</p><button type="button" onClick={() => setPrinting(true)} className={`${main} mt-3 inline-flex items-center gap-2`}><Printer className="h-4 w-4" />Print / Save as PDF</button></section>}
+    {printing && createPortal(<div className="rv-print"><style>{'@page{size:A4;margin:10mm}'}</style><AppraisalDocument form={form} name={name} jobTitle={jobTitle} data={{ peers: record.peers, superiors: record.superiors, marks, staffName, code, company, designation, period: record.period, scoreA, scoreB, hr, approvals, directors, position }} /></div>, document.body)}
+
+    <section className={`${card} space-y-1 text-sm`}><p className={head}>Part 1 · Employee information</p><p>Name: <b>{staffName}</b></p><p>Staff no.: {code}</p><p>Branch: {company === 'SK' ? 'Seri Kembangan' : company === 'KJ' ? 'Kajang' : company}</p><p>Position: {designation}</p></section>
+
+    <section className={`${card} space-y-2`}><p className={head}>Part 2 · Raters and ratings</p>
+      {(['A', 'B'] as const).flatMap((part) => (part === 'A' ? record.peers : record.superiors).map((id) => { const given = marks[`${part}:${id}`] || []; return <details key={`${part}:${id}`} className="rounded-xl border border-[#dce4ed] p-3 text-sm"><summary className="cursor-pointer"><b>Part {part}</b> · {name(id)} <span className="text-slate-500">· {jobTitle(id)} · {record.submitted.includes(`${part}:${id}`) ? `${given.reduce((sum, mark) => sum + mark, 0)} / ${form[part].length * 4}` : 'not done'}</span></summary>
+        <ol className="mt-2 space-y-1.5">{form[part].map(([, title, text], index) => <li key={index} className="flex items-start justify-between gap-3 border-t border-slate-100 pt-1.5"><span><b>{index + 1}. {title}</b><span className="block text-slate-500">{text}</span></span><span className="shrink-0 text-lg font-bold text-[#0b587b]">{given[index] || '–'}</span></li>)}</ol></details>; }))}
+    </section>
+
+    {record.returned && stage === 'hr' && <p className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">Returned by <b>{record.returned.by}</b>: {record.returned.reason}. Correct and send again; the directors confirm from the start.</p>}
+
+    <section className={`${card} space-y-4`}>
+      <p className={head}>Part 3 · Overall performance (%)</p>
+      {!all && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">Not all raters are done. The figures below are provisional.</p>}
+      {table('A', scoreA, a, record.peers.length)}{table('B', scoreB, b, record.superiors.length)}{result}
+      {!locked && <div className="grid gap-3 text-sm font-semibold text-slate-600 sm:grid-cols-2">
+        <label>Position rate<select value={position} onChange={(event) => set({ position: Number(event.target.value) })} className={`${field} mt-1.5`}>{RATES.map((item, index) => <option key={item.label} value={index}>{item.label} · RM{item.rate}</option>)}</select></label>
+        <label>Total demerit (RM)<input type="number" min="0" value={hr.demerit || ''} onChange={(event) => set({ demerit: event.target.value })} placeholder="0" className={`${field} mt-1.5`} /></label></div>}
+      {raiseLine}
+    </section>
+
+    <section className={`${card} space-y-4`}>
+      <p className={head}>Part 4 · Personal development programme</p>
+      {hr.training.map((line, index) => <input key={index} aria-label={`Training ${index + 1}`} disabled={locked} value={line} maxLength={200} placeholder={`${index + 1}. Training needed`} onChange={(event) => set({ training: hr.training.map((old, at) => at === index ? event.target.value : old) })} className={field} />)}
+      <p className={head}>Part 6 · Career / succession planning</p>{ticks('career', CAREER)}
+      <p className={head}>Part 7 · Recommendation</p>{ticks('proposals', PROPOSALS)}
+      <label className="block text-sm font-semibold text-slate-600">New job title<input disabled={locked} value={hr.newTitle} onChange={(event) => set({ newTitle: event.target.value })} className={`${field} mt-1.5`} /></label>
+      <label className="block text-sm font-semibold text-slate-600">Justification<textarea disabled={locked} rows={2} value={hr.reason} onChange={(event) => set({ reason: event.target.value })} className={`${field} mt-1.5`} /></label>
+      {!locked && <p className="text-xs text-slate-500">Current pay comes from the staff record. Proposed basic salary = current + increment (after all raters are done). You can type over any figure.</p>}
+      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-slate-500"><th className="py-1">RM</th><th className="px-1">Current</th><th className="px-1">Proposed</th></tr></thead><tbody>{PAY_ROWS.map((row) => <tr key={row}><td className="py-1 pr-2">{row}</td>{(['now', 'next'] as const).map((key) => <td key={key} className="px-1"><input type="number" min="0" aria-label={`${row} ${key === 'now' ? 'current' : 'proposed'}`} disabled={locked} value={pay[key][row] || ''} onChange={(event) => set({ [key]: { ...hr[key], [row]: event.target.value } })} className={`${field} min-w-24 py-1.5`} /></td>)}</tr>)}<tr className="font-bold"><td className="py-1.5">Total</td><td className="px-2">{two(payTotal(now))}</td><td className="px-2">{two(payTotal(next))}</td></tr></tbody></table></div>
+      {!locked && <div className="flex flex-wrap items-center gap-3"><button type="button" disabled={busy || !all} onClick={() => { void onAction('appraisal_send', { hr: { ...hr, position, now, next } }).then((ok) => { if (ok) window.scrollTo({ top: 0 }); }); }} className={main}>Send to directors</button><button type="button" disabled={busy} onClick={() => void save()} className={plain}>Save draft</button>{!all ? <span className="text-sm text-slate-500">All raters must finish first.</span> : saved ? <span className="text-sm text-emerald-600">Draft saved ✓</span> : null}</div>}
+    </section>
+
+    {(stage === 'director' || stage === 'completed') && <section className={`${card} space-y-3`}>
+      <p className={head}>Part 8 · Confirmed by directors</p>
+      {directors.map((director, index) => { const approval = approvals[index]; return <div key={director.id} className="rounded-xl border border-[#dce4ed] p-3 text-sm"><p className="font-semibold">{index + 1}. {name(director.id)} <span className="font-normal text-slate-500">· {director.office}</span></p><p className="text-slate-500">{approval ? `Signed and confirmed ${approval.at}${approval.comment ? ` · Comment: ${approval.comment}` : ''}` : stage === 'director' && index === approvals.length ? 'Their turn now' : 'Waiting'}</p>{approval?.signature && <img src={approval.signature} alt={`Signature of ${name(director.id)}`} className="mt-1 h-14" />}</div>; })}
+      {role === 'director' && stage === 'director' && turn && <div className="space-y-2 rounded-xl bg-slate-50 p-4"><p className="text-sm">Your turn, <b>{name(turn.id)}</b></p>
+        <textarea aria-label="Director comment" rows={2} value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Comment (required to return)" className={field} />
+        <div className="flex flex-wrap gap-3"><button type="button" disabled={busy} onClick={() => setSigning(true)} className={main}>Sign and confirm</button>
+          <button type="button" disabled={busy || !comment.trim()} onClick={() => void onAction('appraisal_return', { comment: comment.trim() })} className={plain}>Return to HR</button></div></div>}
+    </section>}
+    {signing && turn && <SignaturePad title={`Signature · ${name(turn.id)}`} onClose={() => setSigning(false)} onDone={(signature) => { setSigning(false); void onAction('appraisal_sign', { comment: comment.trim(), signature }).then((ok) => { if (ok) setComment(''); }); }} />}
+  </div>;
+}

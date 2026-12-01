@@ -1,3 +1,4 @@
+import { appraisalCounts, appraisalStaffAction } from './_appraisal.js';
 import { joinYearEarned, resignationEarned } from '../src/lib/annualLeaveProration.js';
 import { hiddenPayslips, monthKey } from './_payslip-hidden.js';
 import { PAYSLIP_STAFF, payslipSheet } from './_payslip-sheet.js';
@@ -823,6 +824,7 @@ async function staffAction(req: any, res: any, action: string, body: any) {
     return res.status(200).json(await announcementsFor(db, staff.id));
   }
   if (action.startsWith('attendance_')) return await attendanceStaffAction(req, res, db, staff, action, body);
+  if (action.startsWith('appraisal_')) return await appraisalStaffAction(req, res, db, staff, action, body);
   if (action.startsWith('review_')) return await reviewAction(req, res, db, staff, action, body);
   if (action.startsWith('leave_')) return await leaveAction(req, res, db, staff, action, body);
   if (action.startsWith('incentive')) return await incentiveAction(req, res, db, staff, action, body);
@@ -861,6 +863,8 @@ async function staffAction(req: any, res: any, action: string, body: any) {
         try { reviewWaiting += (await assistantDue(db, self)).due.length; } catch { /* the reminder is optional */ }
       } catch { /* leave or review tables not set up yet */ }
     }
+    // Annual appraisal tasks: red numbers on Announcements (Part A), Performance Review (Part B, HR officer, directors).
+    const appraisal = self ? await appraisalCounts(db, self.id).catch(() => undefined) : undefined;
     // The COO checks the AraCare claims: shown as a tile with the number waiting.
     const careApprover = isCooTitle(designation);
     const careWaiting = careApprover ? await careWaitingCount(db) : 0;
@@ -881,7 +885,7 @@ async function staffAction(req: any, res: any, action: string, body: any) {
     const byQuiz = new Map<string, any>();
     for (const row of attempts || []) if (!byQuiz.has(row.quiz_id) || row.attempt_no > byQuiz.get(row.quiz_id).attempt_no) byQuiz.set(row.quiz_id, row);
     return res.status(200).json({
-      staff: { leaver: Boolean(left), name: staff.name, code: staff.staff_code, branch: staff.branch, preview: staff.can_preview, canViewAs, hasPassword: Boolean(staff.password_hash), rosterCompanies, isApprover, careApprover, locumInterview: canLocumInterview(staff.staff_code), ceoOffice, hrOffice, cpoOffice, careWaiting, leaveWaiting, reviewWaiting, announcementsListed, announcementsUnread, isDoctor: /\b(DR|DOCTOR)\b/i.test(designation), canReview: REVIEWER_TITLES.test(designation), canAssess: Boolean(staff.can_preview) || /CLINIC ASSISTANT|ADMIN CLINICAL/i.test(designation) },
+      staff: { leaver: Boolean(left), name: staff.name, code: staff.staff_code, branch: staff.branch, preview: staff.can_preview, canViewAs, hasPassword: Boolean(staff.password_hash), rosterCompanies, isApprover, appraisal, careApprover, locumInterview: canLocumInterview(staff.staff_code), ceoOffice, hrOffice, cpoOffice, careWaiting, leaveWaiting, reviewWaiting, announcementsListed, announcementsUnread, isDoctor: /\b(DR|DOCTOR)\b/i.test(designation), canReview: REVIEWER_TITLES.test(designation), canAssess: Boolean(staff.can_preview) || /CLINIC ASSISTANT|ADMIN CLINICAL/i.test(designation) },
       quizzes: (quizzes || []).map((quiz: any) => {
         const attempt: any = byQuiz.get(quiz.id);
         return { id: quiz.id, title: quiz.title, description: quiz.description, passMark: quiz.pass_mark, active: quiz.active, questionCount: quiz.questions.length, attempt: attempt ? { score: attempt.score, total: attempt.total, count: attempt.attempt_no, submittedAt: attempt.submitted_at } : null };
