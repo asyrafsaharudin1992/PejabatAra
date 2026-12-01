@@ -1,19 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Download, FileText, Send, Trash2, Upload, Wand2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Download, FileText, Send, Trash2, Upload } from 'lucide-react';
 import { card } from './AssessmentStaff';
 import { officeFetch } from './lib/officeApi';
 import { downloadBlob } from './lib/downloadBlob';
 import { pdfPageImages } from './lib/pdfPages';
 import { filledPdf } from './pdfForm/export';
-import { FormBuilder } from './pdfForm/FormBuilder';
 import { FormFill } from './pdfForm/FormFill';
 import { blobOf, pagesOf, readBase64 } from './pdfForm/loadPdf';
-import { detectFields } from './pdfForm/detect';
-import { pdfWords } from './pdfForm/pdfWords';
 import { activeRoles, DEFAULT_ROLES, keyOf, presetQuestions, type Answers, type Field, type PdfForm, type Role } from './pdfForm/model';
 
-// Office HR > Miscellaneous > Staff communication: each imported PDF form is a card beside the fixed forms. Import, place the fields, save; then assign it,
-// follow the answers and download. `children` are the fixed forms' cards, shown first.
+// Office HR > Miscellaneous > Staff communication: each imported PDF form is a card beside the fixed forms. Import and save it; assign it, follow the answers
+// and download. The boxes to fill in are not placed on this page: the System Admin sets them up directly (decided 1 Dec 2026). `children` are the fixed forms' cards, shown first.
 type Summary = { id: string; title: string; fileName: string; open: number; completed: number; forHr?: number };
 type Part = { id: string; label: string; signer: string; done: { at: string; by: string } | null };
 type Case = { id: string; name: string; code: string; status: string; dueOn: string | null; sentAt: string; parts: Part[] };
@@ -37,7 +34,7 @@ export function HRPdfForms({ onError, children }: { onError: (message: string) =
   const [forms, setForms] = useState<Summary[] | null>(null);
   const [notSetUp, setNotSetUp] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [tab, setTab] = useState<'fields' | 'send' | 'answers'>('fields');
+  const [tab, setTab] = useState<'send' | 'answers'>('send');
   const [cases, setCases] = useState<Case[] | null>(null);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [chosen, setChosen] = useState<string[]>([]);
@@ -54,9 +51,9 @@ export function HRPdfForms({ onError, children }: { onError: (message: string) =
   const importPdf = (file?: File) => file && run(async () => {
     if (file.size > 3 * 1024 * 1024) throw new Error('The PDF must be 3 MB or smaller.');
     const pages = await pdfPageImages(file, 2);
-    setEditing({ id: '', base64: await readBase64(file), fileName: file.name, pages, form: { title: file.name.replace(/\.pdf$/i, ''), roles: DEFAULT_ROLES, fields: [] }, dirty: true }); setTab('fields'); setChosen([]); setSigners(lastOfficer()); setCases(null); setPreset({}); setQuery('');
+    setEditing({ id: '', base64: await readBase64(file), fileName: file.name, pages, form: { title: file.name.replace(/\.pdf$/i, ''), roles: DEFAULT_ROLES, fields: [] }, dirty: true }); setTab('send'); setChosen([]); setSigners(lastOfficer()); setCases(null); setPreset({}); setQuery('');
   });
-  const openForm = (id: string) => run(async () => { const data = await call(`action=pdfform_get&id=${id}`); setEditing({ id, version: data.version, base64: data.base64, fileName: '', pages: await pagesOf(data.base64), form: { title: data.title, roles: data.roles, fields: data.fields }, dirty: false }); setTab('fields'); setChosen([]); setSigners(lastOfficer()); setCases(null); setPreset({}); setQuery(''); });
+  const openForm = (id: string) => run(async () => { const data = await call(`action=pdfform_get&id=${id}`); setEditing({ id, version: data.version, base64: data.base64, fileName: '', pages: await pagesOf(data.base64), form: { title: data.title, roles: data.roles, fields: data.fields }, dirty: false }); setTab('send'); loadStaff(); setChosen([]); setSigners(lastOfficer()); setCases(null); setPreset({}); setQuery(''); });
   const save = () => editing && run(async () => {
     const { form } = editing;
     let version = editing.version;
@@ -64,17 +61,11 @@ export function HRPdfForms({ onError, children }: { onError: (message: string) =
     else { const result = await call('action=pdfform_create', { ...form, base64: editing.base64, fileName: editing.fileName }); editing.id = result.id; version = (await call(`action=pdfform_get&id=${result.id}`)).version; }
     setEditing({ ...editing, version, dirty: false }); setNote('Saved.'); await load();
   });
-  const auto = () => editing && run(async () => {
-    if (editing.form.fields.length && !window.confirm('Replace the boxes already on this form?')) return;
-    const fields = (await pdfWords(blobOf(editing.base64))).flatMap((words, page) => detectFields(words, page));
-    if (!fields.length) throw new Error('No place to fill was found (a scanned PDF has no text to read). Place the boxes yourself.');
-    setEditing({ ...editing, dirty: true, form: { ...editing.form, fields } });
-    setNote(`${fields.length} boxes placed. Check each page, move or delete what is wrong, add what is missing, then Save.`);
-  });
   const loadCases = (id: string) => call(`action=pdfform_cases&formId=${id}`).then((result) => setCases(result.cases)).catch((cause: Error) => { setCases([]); onError(cause.message); });
-  const goTo = (next: 'fields' | 'send' | 'answers') => {
+  const loadStaff = () => { if (!staff.length) void call('action=employees').then((result) => setStaff((result.employees || []).filter(assignable).sort((a: Staff, b: Staff) => a.fullName.localeCompare(b.fullName)))).catch((cause: Error) => onError(cause.message)); };
+  const goTo = (next: 'send' | 'answers') => {
     setTab(next); setNote('');
-    if (next === 'send' && !staff.length) void call('action=employees').then((result) => setStaff((result.employees || []).filter(assignable).sort((a: Staff, b: Staff) => a.fullName.localeCompare(b.fullName)))).catch((cause: Error) => onError(cause.message));
+    if (next === 'send') loadStaff();
     if (next === 'answers' && editing) void loadCases(editing.id);
   };
   const send = () => editing && run(async () => {
@@ -110,13 +101,13 @@ export function HRPdfForms({ onError, children }: { onError: (message: string) =
       <section className={`${card} flex flex-wrap items-center gap-2`}>
         <button type="button" onClick={() => { if (!editing.dirty || window.confirm('Leave without saving the changes?')) { setEditing(null); setNote(''); } }} className={button}><ArrowLeft className="h-4 w-4" />Staff communication</button>
         <input aria-label="Form title" value={editing.form.title} maxLength={120} onChange={(event) => setEditing({ ...editing, dirty: true, form: { ...editing.form, title: event.target.value } })} className="h-10 min-w-[200px] flex-1 rounded-xl border border-slate-200 px-3 text-sm font-semibold" />
-        <div className="inline-flex rounded-xl bg-slate-200 p-1 text-sm font-semibold">{([['fields', '1. Fields'], ['send', '2. Assign'], ['answers', '3. Answers']] as const).map(([id, label]) => <button key={id} type="button" disabled={id !== 'fields' && (!editing.id || editing.dirty)} title={id !== 'fields' && (!editing.id || editing.dirty) ? 'Save the form first' : ''} onClick={() => goTo(id)} className={`rounded-lg px-3 py-1.5 disabled:opacity-40 ${tab === id ? 'bg-white text-[#0b587b]' : 'text-slate-600'}`}>{label}</button>)}</div>
+        <div className="inline-flex rounded-xl bg-slate-200 p-1 text-sm font-semibold">{([['send', '1. Assign'], ['answers', '2. Answers']] as const).map(([id, label]) => <button key={id} type="button" disabled={!editing.id || editing.dirty} title={!editing.id || editing.dirty ? 'Save the form first' : ''} onClick={() => goTo(id)} className={`rounded-lg px-3 py-1.5 disabled:opacity-40 ${tab === id ? 'bg-white text-[#0b587b]' : 'text-slate-600'}`}>{label}</button>)}</div>
         <button type="button" disabled={busy || !editing.dirty} onClick={() => void save()} className={primary}>{editing.dirty ? 'Save' : 'Saved'}</button>
       </section>
       {note && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm font-semibold text-emerald-700">{note}</p>}
-      {tab === 'fields' && <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-indigo-50 p-3"><button type="button" disabled={busy} onClick={() => void auto()} className="inline-flex h-11 items-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white disabled:opacity-50"><Wand2 className="h-4 w-4" />{busy ? 'Reading…' : 'Place boxes for me'}</button><p className="text-sm text-indigo-900">The system finds the lines, tick boxes, number scales and Ya / Tidak. Check the result before saving.</p></div>}
-      {tab === 'fields' && <FormBuilder pages={editing.pages} form={editing.form} onChange={(form) => setEditing((current) => current && { ...current, form, dirty: true })} />}
-      {tab === 'send' && <section className={`${card} space-y-4`}>
+      {!editing.id && <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900">Press <b>Save</b> to add this form as a card.</p>}
+      {editing.id && !editing.form.fields.length && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">This form has no boxes to fill in yet. Ask the System Admin to set them up before assigning it.</p>}
+      {tab === 'send' && Boolean(editing.id && editing.form.fields.length) && <section className={`${card} space-y-4`}>
         {presetQuestions(editing.form.fields).map((question) => question.options.length > 1 ? <div key={question.key} className="text-sm font-semibold text-slate-600"><p>{question.label}</p><div className="mt-1 flex flex-wrap gap-2">{question.options.map((option) => <button key={option} type="button" aria-pressed={preset[question.key] === option} onClick={() => setPreset({ ...preset, [question.key]: option })} className={`h-11 rounded-xl border px-4 text-sm font-semibold ${preset[question.key] === option ? 'border-[#0b587b] bg-[#0b587b] text-white' : 'border-slate-200 bg-white text-slate-700'}`}>{option}</button>)}</div></div>
           : <label key={question.key} className="flex items-center gap-2 text-sm font-semibold text-slate-600"><input type="checkbox" checked={preset[question.key] === 'yes'} onChange={(event) => setPreset({ ...preset, [question.key]: event.target.checked ? 'yes' : '' })} className="h-4 w-4" />{question.label}</label>)}
         {activeRoles(editing.form).some((role) => role.id === 'staff') && <label className="block max-w-md text-sm font-semibold text-slate-600">Who fills the form?<select value={signers.staff || ''} onChange={(event) => setSigners({ ...signers, staff: event.target.value })} className="mt-1 h-10 w-full rounded-xl border border-slate-200 px-3"><option value="">Each staff member ticked below (about themselves)</option>{staff.map((item) => <option key={item.id} value={item.id}>{item.fullName} · {item.employeeCode}</option>)}</select></label>}
