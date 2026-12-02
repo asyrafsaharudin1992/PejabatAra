@@ -21,12 +21,12 @@ export type CalendarEvent = { id: string; title: string; category: CalendarCateg
 export type CalendarReview = { id: string; employeeId: string; label: string; due: string; status: string };
 export const defaultCalendarConfig = (): CalendarConfig => ({ settings: { statutoryPayments: true, shareForecast: true, payroll: true, probationWeeks: true, probationMonths: true, caEvaluation: true, appraisal: true, birthdays: true, sotm: true, sotmDay: 5, payrollDay: 15, forecastDay: 7, statutoryDay: 15, probationDays: 14, confirmMonths: 3 }, rules: [], probation: {} });
 export const shiftCalendarDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
-// Monthly tasks sit in their own list until ticked done: the built-in ones (forecast, payroll, statutory, Staff of the Month) and any reminder HR marks as a monthly task.
+// Monthly tasks sit in their own list until ticked done, and show on the calendar on their due date (on the completion date once done): the built-in ones (forecast, payroll, statutory, Staff of the Month) and any reminder HR marks as a monthly task.
 export const isMonthlyHrTask = (event: CalendarEvent) => /^(share-forecast|payroll|statutory|sotm):/.test(event.id) || event.monthly === true;
 export const occurrenceCompletedOn = (occurrence?: CalendarOccurrence | null) => occurrence?.state === 'done' && Number.isFinite(Date.parse(occurrence.at)) ? new Date(occurrence.at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }) : undefined;
 export function calendarEventOnDate(event: CalendarEvent, date: string): boolean {
   if (isMonthlyHrTask(event)) {
-    if (event.state !== 'done') return false;
+    if (event.state !== 'done') return event.date === date;
     const completed = event.completedOn?.slice(0, 7) === event.date.slice(0, 7) ? event.completedOn : event.date;
     return completed === date;
   }
