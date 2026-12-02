@@ -24,6 +24,15 @@ export async function activeAccount(req, sharedDb) {
   return { db, user: data.user, profile };
 }
 
+// The CPO (Procurement) may read, and never change, these offices. Reading is derived here, from the account's own 'procurement' access and a GET
+// request, so the account itself holds no write access to them.
+export const CPO_VIEW_OFFICES = ['coo', 'hr', 'clinical', 'ca'];
+export const VIEW_ONLY_MESSAGE = 'View only: this cannot be changed.';
+export function effectiveOfficeAccess(access, method) {
+  const list = Array.isArray(access) ? access.filter((value) => typeof value === 'string') : [];
+  return list.includes('procurement') && String(method || 'GET').toUpperCase() === 'GET' ? [...new Set([...list, ...CPO_VIEW_OFFICES])] : list;
+}
+
 /**
  * @param {string | string[]} [requiredOffice]
  * @param {boolean} [skipDeviceLock] for offices opened from the sign-in page without a registered device
@@ -34,11 +43,12 @@ export async function officeAccess(req, adminOnly = false, requiredOffice = 'qua
   const db = serviceDb();
   const deviceCheck = skipDeviceLock ? null : Promise.all([deviceLockEnabled(db), currentDevice(db, req)]).catch((error) => ({ error }));
   const { user, profile } = await activeAccount(req, db);
-  const officeAccess = user.app_metadata?.office_access;
+  const officeAccess = effectiveOfficeAccess(user.app_metadata?.office_access, req.method);
   // requiredOffice may list several offices; access to any one of them is enough.
   const offices = [].concat(requiredOffice);
-  if (profile.role !== 'super_admin' && (adminOnly || !Array.isArray(officeAccess) || !offices.some((office) => officeAccess.includes(office)))) {
-    throw Object.assign(new Error('Access restricted.'), { status: 403 });
+  if (profile.role !== 'super_admin' && (adminOnly || !offices.some((office) => officeAccess.includes(office)))) {
+    const viewOnly = !adminOnly && Array.isArray(user.app_metadata?.office_access) && user.app_metadata.office_access.includes('procurement') && offices.some((office) => CPO_VIEW_OFFICES.includes(office));
+    throw Object.assign(new Error(viewOnly ? VIEW_ONLY_MESSAGE : 'Access restricted.'), { status: 403 });
   }
   if (deviceCheck && profile.role !== 'super_admin') {
     const result = await deviceCheck;

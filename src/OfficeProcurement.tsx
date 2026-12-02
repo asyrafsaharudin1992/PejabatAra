@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Boxes, CalendarClock, ClipboardList, ExternalLink, FileText, BarChart3, History, Hourglass, Home, ShoppingCart, IdCard, LogOut, Menu, PackageSearch, ReceiptText, Search, Truck, X } from 'lucide-react';
+import { Fragment, Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Boxes, CalendarClock, ClipboardList, ExternalLink, FileText, BarChart3, History, Hourglass, Home, ShoppingCart, IdCard, LogOut, Menu, PackageSearch, ReceiptText, Search, ShieldCheck, GraduationCap, Truck, UsersRound, X } from 'lucide-react';
 import { AraLogo } from './AraLogo';
 import { SubTabs } from './SubTabs';
 import { EmbeddedTabs } from './EmbeddedTabs';
@@ -8,7 +8,15 @@ import { BarsChart, COLOR, money } from './CeoChartKit';
 import { DirectorCharts } from './DirectorCharts';
 import { officeFetch } from './lib/officeApi';
 import { useOnDemandSummary } from './lib/useOnDemandSummary';
-import { signOutSupabase } from './lib/supabase';
+import { getOfficeIdentity, signOutSupabase } from './lib/supabase';
+
+// The CPO may open the COO, HR, Clinical and CA offices to read. The server refuses every change there for this account.
+const OfficeCOO = lazy(() => import('./OfficeCOO'));
+const OfficeHR = lazy(() => import('./OfficeHR'));
+const OfficeClinical = lazy(() => import('./OfficeClinical'));
+const OfficePortal = lazy(() => import('./PortalApp'));
+type Room = 'coo' | 'hr' | 'clinical' | 'ca';
+const ROOMS: { id: Room; label: string; full: string; icon: typeof Home }[] = [{ id: 'coo', label: 'COO', full: 'COO office', icon: UsersRound }, { id: 'hr', label: 'HR', full: 'HR office', icon: ShieldCheck }, { id: 'clinical', label: 'Clinical', full: 'Clinical Admin', icon: ClipboardList }, { id: 'ca', label: 'CA', full: 'Clinical Assistants (CA)', icon: GraduationCap }];
 
 // Office Procurement (the CPO). The inventory, stock, suppliers and supplier orders are a read-only copy of Plato (the proc_* tables), until the clinic's own CMS replaces it.
 // Every page reads once when it opens; nothing polls. The Refresh buttons read again.
@@ -421,7 +429,12 @@ export default function OfficeProcurement({ embedded = false }: { embedded?: boo
   const [preset, setPreset] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState('');
-  const navigate = (next: View, filter = '') => { setView(next); setPreset(filter); setMenuOpen(false); setError(''); window.scrollTo({ top: 0 }); };
+  const [room, setRoom] = useState<Room | null>(null);
+  const [writes, setWrites] = useState<string[]>([]); // the offices this account may change (none for the CPO)
+  useEffect(() => { if (embedded) return; void getOfficeIdentity().then((identity) => setWrites(identity.role === 'super_admin' ? ['coo', 'hr', 'clinical', 'ca'] : identity.officeAccess)).catch(() => undefined); }, [embedded]);
+  const navigate = (next: View, filter = '') => { setRoom(null); setView(next); setPreset(filter); setMenuOpen(false); setError(''); window.scrollTo({ top: 0 }); };
+  const openRoom = (next: Room) => { setRoom(next); setMenuOpen(false); setError(''); window.scrollTo({ top: 0 }); };
+  const roomInfo = ROOMS.find((item) => item.id === room);
   const logout = async () => { await signOutSupabase(); localStorage.removeItem('ara_portal_session'); localStorage.removeItem('araoffice_user'); localStorage.removeItem('ara_view_mode'); window.location.hash = ''; };
   const current = MENU.find((item) => item.id === view)!;
   return <div className={`coo-compact text-compact ${embedded ? '' : 'min-h-screen bg-[#f7f8fb] '}text-[#14233b]`}>
@@ -431,6 +444,7 @@ export default function OfficeProcurement({ embedded = false }: { embedded?: boo
       <div className="mx-1 mt-5 h-px bg-white/10" />
       <nav className="mt-6 flex-1 space-y-1">
         {MENU.map((item) => <button key={item.id} onClick={() => navigate(item.id)} className={`${side} ${view === item.id ? 'bg-white text-[#14233b]' : 'text-[#c5d6e3] hover:bg-white/10'}`}><item.icon className={`h-[18px] w-[18px] shrink-0 ${item.tone}`} strokeWidth={1.8} /><span className="min-w-0 flex-1 text-left">{item.label}</span></button>)}
+        {!embedded && <><p className="px-3.5 pb-1 pt-5 text-[10px] font-bold uppercase tracking-[0.2em] text-[#7f9bb0]">Other offices (view only)</p>{ROOMS.map((item) => <button key={item.id} onClick={() => openRoom(item.id)} className={`${side} ${room === item.id ? 'bg-white text-[#14233b]' : 'text-[#c5d6e3] hover:bg-white/10'}`}><item.icon className="h-[18px] w-[18px] shrink-0 text-sky-300" strokeWidth={1.8} /><span className="min-w-0 flex-1 text-left">{item.full}</span></button>)}</>}
         <p className="px-3.5 pb-1 pt-5 text-[10px] font-bold uppercase tracking-[0.2em] text-[#7f9bb0]">Systems</p>
         <a href={PLATO_URL} target="_blank" rel="noreferrer" className={`${side} text-[#c5d6e3] hover:bg-white/10`}><PackageSearch className="h-[18px] w-[18px] shrink-0 text-rose-400" strokeWidth={1.8} /><span className="min-w-0 flex-1 text-left">Plato</span><ExternalLink className="h-3.5 w-3.5 text-[#7f9bb0]" /></a>
         <p className="px-3.5 pb-1 pt-5 text-[10px] font-bold uppercase tracking-[0.2em] text-[#7f9bb0]">Me</p>
@@ -439,8 +453,8 @@ export default function OfficeProcurement({ embedded = false }: { embedded?: boo
       <div className="rounded-2xl border border-white/10 bg-white/5 p-4"><div className="flex items-center gap-3"><div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/15 text-sm font-semibold">CPO</div><div className="min-w-0"><p className="truncate text-sm font-semibold">Procurement</p><p className="truncate text-xs text-[#9bb5c7]">AraOffice portal</p></div></div><button onClick={() => void logout()} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-white/10 py-2.5 text-sm font-semibold hover:bg-white/15"><LogOut className="h-4 w-4" />Sign out</button></div>
     </aside>
     <div className={embedded ? '' : 'min-h-screen lg:pl-[300px]'}>
-      <header className={`sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md lg:hidden${embedded ? ' !hidden' : ''}`}><div className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-2.5"><AraLogo className="h-8 w-8 rounded-lg" /><div className="min-w-0"><p className="text-[10px] font-bold uppercase leading-none tracking-[0.18em] text-[#18bff2]">Office Procurement</p><h1 className="mt-0.5 truncate text-[15px] font-semibold leading-tight tracking-tight">{current.label}</h1></div></div><button className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu className="h-[18px] w-[18px]" /></button></div></header>
-      <main className={embedded ? 'pt-1' : 'p-3 pb-28 sm:p-6 sm:pb-28 lg:p-[38px]'}>{embedded && <EmbeddedTabs tabs={MENU.map((item) => ({ id: item.id, label: item.label.split(' ')[0], icon: item.icon }))} active={view} onSelect={navigate} />}<div className="mx-auto max-w-[1500px] space-y-5">
+      <header className={`sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md lg:hidden${embedded ? ' !hidden' : ''}`}><div className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-2.5"><AraLogo className="h-8 w-8 rounded-lg" /><div className="min-w-0"><p className="text-[10px] font-bold uppercase leading-none tracking-[0.18em] text-[#18bff2]">Office Procurement</p><h1 className="mt-0.5 truncate text-[15px] font-semibold leading-tight tracking-tight">{roomInfo ? roomInfo.full : current.label}</h1></div></div><button className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-600" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu className="h-[18px] w-[18px]" /></button></div></header>
+      <main className={embedded ? 'pt-1' : 'p-3 pb-28 sm:p-6 sm:pb-28 lg:p-[38px]'}>{room ? <div className="mx-auto max-w-[1500px] space-y-3">{!writes.includes(room) && <p role="note" className="rounded-xl bg-sky-50 px-3 py-2 text-xs font-semibold text-[#0b587b]">View only. You cannot change any data here.</p>}<Suspense fallback={<p role="status" className="p-4 text-sm text-slate-500">Opening the office…</p>}><div className="max-sm:[zoom:0.84]">{room === 'coo' ? <OfficeCOO key="coo" embedded /> : room === 'hr' ? <OfficeHR key="hr" embedded /> : room === 'clinical' ? <OfficeClinical key="clinical" embedded /> : <OfficePortal key="ca" embedded />}</div></Suspense></div> : <>{!embedded && <div className="lg:hidden"><EmbeddedTabs tabs={MENU.map((item) => ({ id: item.id, label: item.label.split(' ')[0], icon: item.icon }))} active={view} onSelect={navigate} /></div>}{embedded && <EmbeddedTabs tabs={MENU.map((item) => ({ id: item.id, label: item.label.split(' ')[0], icon: item.icon }))} active={view} onSelect={navigate} />}<div className="mx-auto max-w-[1500px] space-y-5">
         {view === 'home' && embedded
           ? <Hero title="Procurement" note="What needs a call today, and the stock, orders and suppliers behind it." />
           : view === 'home'
@@ -448,10 +462,10 @@ export default function OfficeProcurement({ embedded = false }: { embedded?: boo
           : <Hero title={current.label} note={current.note} />}
         {error && <p className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>}
         {view === 'home' ? <HomePage go={navigate} onError={setError} /> : view === 'charts' ? <DirectorCharts onError={setError} start="procurement" /> : view === 'stock' ? <Fragment key={preset}><StockPage initial={preset} onError={setError} /></Fragment> : view === 'reorder' ? <ReorderPage onError={setError} /> : view === 'orders' ? <Fragment key={preset}><OrdersPage initial={preset} onError={setError} /></Fragment> : view === 'history' ? <HistoryPage onError={setError} /> : view === 'suppliers' ? <SuppliersPage onError={setError} /> : <ItemsPage onError={setError} />}
-      </div></main>
+      </div></>}</main>
       <nav aria-label="Main" className={`${embedded ? 'hidden ' : ''}fixed inset-x-4 bottom-4 z-40 flex select-none justify-around rounded-2xl border border-slate-100 bg-white/95 px-2 py-2 shadow-[0_8px_30px_rgba(15,23,42,0.16)] backdrop-blur-md lg:hidden`}>
-        {MENU.filter((item) => MAIN.includes(item.id)).map((item) => { const active = view === item.id; return <button key={item.id} type="button" onClick={() => navigate(item.id)} aria-current={active ? 'page' : undefined} className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1 outline-none transition ${active ? 'scale-105 font-bold text-[#007AFF]' : 'text-slate-400'}`}><item.icon className="h-[21px] w-[21px]" strokeWidth={active ? 2.2 : 1.8} /><span className="max-w-[72px] truncate text-[9.5px] leading-tight">{item.label.split(' ')[0]}</span></button>; })}
-        <button type="button" onClick={() => setMenuOpen(true)} aria-label="Open the full menu" className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1 outline-none transition ${menuOpen || !MAIN.includes(view) ? 'scale-105 font-bold text-[#007AFF]' : 'text-slate-400'}`}><Menu className="h-[21px] w-[21px]" strokeWidth={menuOpen || !MAIN.includes(view) ? 2.2 : 1.8} /><span className="max-w-[72px] truncate text-[9.5px] leading-tight">Others</span></button>
+        {!embedded && [{ id: 'home', label: 'Procurement', icon: Truck, active: !room && !menuOpen, go: () => navigate('home') }, ...ROOMS.map((item) => ({ id: item.id, label: item.label, icon: item.icon, active: room === item.id && !menuOpen, go: () => openRoom(item.id) }))].map((item) => <button key={item.id} type="button" onClick={item.go} aria-current={item.active ? 'page' : undefined} className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1 outline-none transition ${item.active ? 'scale-105 font-bold text-[#007AFF]' : 'text-slate-400'}`}><item.icon className="h-[21px] w-[21px]" strokeWidth={item.active ? 2.2 : 1.8} /><span className="max-w-[72px] truncate text-[9.5px] leading-tight">{item.label}</span></button>)}
+        <button type="button" onClick={() => setMenuOpen(true)} aria-label="Open the full menu" className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1 outline-none transition ${menuOpen ? 'scale-105 font-bold text-[#007AFF]' : 'text-slate-400'}`}><Menu className="h-[21px] w-[21px]" strokeWidth={menuOpen ? 2.2 : 1.8} /><span className="max-w-[72px] truncate text-[9.5px] leading-tight">Others</span></button>
       </nav>
     </div>
   </div>;

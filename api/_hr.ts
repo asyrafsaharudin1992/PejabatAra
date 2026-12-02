@@ -2,7 +2,7 @@ import { joinYearEarned, resignationEarned } from '../src/lib/annualLeaveProrati
 import { validateTaxProfile, taxPayrollPatch } from '../src/lib/hrTaxDetails.js';
 import { randomBytes, scryptSync } from 'node:crypto';
 import { ceoCharts, headcount } from './_ceo-charts.js';
-import { branchId, officeAccess, errorReply } from './_office-db.js';
+import { branchId, effectiveOfficeAccess, officeAccess, errorReply, VIEW_ONLY_MESSAGE } from './_office-db.js';
 import { CARE_COLUMNS, withPeople } from './_care.js';
 import { LEAVE_TYPES, extraIncentiveCodes, incentiveRateChanges, isoDate, leaveDays, rosterFor, yearAllowance } from './_assessment.js';
 import { assertPayrollOpen, attendanceHrAction, ensurePublicHolidayOt } from './_attendance.js';
@@ -578,7 +578,9 @@ export async function hrHandler(req: any, res: any) {
     const action = text(req.query.action || body.action, 40);
     const now = new Date().toISOString();
     await loadLeavePolicy(db); // the leave policy figures HR can edit (read at most once a minute)
-    const access: string[] = Array.isArray((user as any).app_metadata?.office_access) ? (user as any).app_metadata.office_access : [];
+    const access: string[] = effectiveOfficeAccess((user as any).app_metadata?.office_access, req.method);
+    // The CPO's own account holds only 'procurement': anything but a read in the HR office is refused with a clear message.
+    if (req.method !== 'GET' && profile.role !== 'super_admin' && Array.isArray((user as any).app_metadata?.office_access) && (user as any).app_metadata.office_access.includes('procurement') && !access.includes('hr') && !access.includes('finance') && !access.includes('coo') && !access.includes('clinical') && !access.includes('ceo')) throw fail(403, VIEW_ONLY_MESSAGE);
     const financeOnly = profile.role !== 'super_admin' && !access.includes('hr') && access.includes('finance');
     if (financeOnly) { if (!(req.method === 'GET' ? FINANCE_CAN_READ.test(action) : FINANCE_CAN_WRITE.has(action))) throw fail(403, 'Access restricted.'); }
     else if (profile.role !== 'super_admin' && !access.includes('hr') && !(req.method === 'GET' && DIRECTOR_OFFICES.some((office) => access.includes(office)) && DIRECTOR_CAN_READ.test(action)) && !(req.method === 'GET' && ((access.includes('coo') ? COO_CAN_READ : CLINICAL_CAN_READ).has(action) || (access.includes('coo') && COO_ATTENDANCE_READ.test(action)))) && !(req.method === 'POST' && ((access.includes('clinical') && CLINICAL_CAN_WRITE.has(action)) || (access.includes('coo') && COO_CAN_WRITE.has(action))))) throw fail(403, 'Access restricted.');

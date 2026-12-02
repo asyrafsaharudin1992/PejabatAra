@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { branchId, errorReply, officeAccess } from './_office-db.js';
+import { branchId, effectiveOfficeAccess, errorReply, officeAccess } from './_office-db.js';
 import { Employee, TEAM_COLUMNS } from './_attendance.js';
 import { careClaimsToReview, careWaitingCount, reviewCare, isCooTitle } from './_care.js';
 import { leaveAction, reviewAction } from './_assessment.js';
@@ -32,7 +32,7 @@ async function team(db: any) {
 export async function cooHandler(req: any, res: any) {
   try {
     const { db, user, profile } = await officeAccess(req, false, ['coo', 'ceo']);
-    const offices: string[] = Array.isArray((user as any).app_metadata?.office_access) ? (user as any).app_metadata.office_access : [];
+    const offices: string[] = effectiveOfficeAccess((user as any).app_metadata?.office_access, req.method);
     const isCoo = profile.role === 'super_admin' || offices.includes('coo');
     const isCeo = profile.role === 'super_admin' || offices.includes('ceo');
     const action = String(req.query?.action || '');

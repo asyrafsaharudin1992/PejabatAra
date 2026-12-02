@@ -1,4 +1,4 @@
-import { officeAccess, errorReply } from './_office-db.js';
+import { effectiveOfficeAccess, officeAccess, errorReply } from './_office-db.js';
 import { extraIncentiveCodes } from './_assessment.js';
 import { locationGroup } from '../src/lib/staffGroup.js';
 import { waitingCounts } from './_waiting.js';
@@ -25,10 +25,10 @@ const isDate = (value: unknown) => typeof value === 'string' && /^\d{4}-\d{2}-\d
 
 type Branch = { id: string; name: string };
 
-async function branchScope(db: any, user: any, profile: any): Promise<Branch[]> {
+async function branchScope(db: any, user: any, profile: any, method?: string): Promise<Branch[]> {
   const { data: branches, error } = await db.from('branches').select('id,name').in('name', CLINICAL_BRANCHES).order('name');
   if (error) throw error;
-  const access: string[] = Array.isArray(user.app_metadata?.office_access) ? user.app_metadata.office_access : [];
+  const access: string[] = effectiveOfficeAccess(user.app_metadata?.office_access, method);
   if (profile.role === 'super_admin' || access.includes('coo') || access.includes('ceo')) return branches || [];
   const { data: own, error: ownError } = await db.from('staff_branches').select('branch_id').eq('profile_id', user.id);
   if (ownError) throw ownError;
@@ -165,7 +165,7 @@ export async function clinicalHandler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const { db, user, profile } = await officeAccess(req, false, 'clinical');
-    const scope = await branchScope(db, user, profile);
+    const scope = await branchScope(db, user, profile, req.method);
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
     const action = text(req.query.action || body.action, 40);
     const scopeIds = scope.map((branch) => branch.id);
