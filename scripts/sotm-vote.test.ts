@@ -30,9 +30,12 @@ const refused = async (work: Promise<unknown>) => { await assert.rejects(work); 
   assert.equal(await voteWaiting(db, 's3'), false);
   await castVote(db, 's3', { month: '2026-11', answers: all('e2') });
   assert.equal(tables.hr_sotm_votes.length, 1);
-  // While open HR sees who has voted, not the counts.
+  // While open HR sees who has voted; the counts only from a branch's third ballot.
   const during = await voteForHr(db, '');
-  assert.equal(during.results, null);
+  assert.equal((during.results as any).KJ, null);
+  tables.hr_sotm_votes.push({ month: '2026-11', employee_id: 'x1', company: 'KJ', answers: all('e1') }, { month: '2026-11', employee_id: 'x2', company: 'KJ', answers: all('e1') });
+  assert.equal(((await voteForHr(db, '')).results as any).KJ.rows[0].id, 'e1');
+  tables.hr_sotm_votes.splice(1);
   assert.deepEqual(during.staff.filter((s) => s.voted).map((s) => s.id), ['e3']);
   const after = await saveVote(db, { month: '2026-11', closes: '2020-01-01T10:00', candidates: during.config!.candidates }, 'u');
   assert.equal((after.results as any).KJ.rows[0].id, 'e2');

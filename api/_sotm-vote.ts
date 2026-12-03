@@ -3,8 +3,8 @@ import { SOTM_QUESTIONS } from '../src/lib/sotmQuestions.js';
 
 // Staff of the Month voting. HR keeps, for each month, the closing date and time (Malaysia) and the staff who can be chosen at each branch; staff vote once
 // (and may change it until the closing date) from Announcements, for their own branch. Who chose whom is never returned to anyone:
-// HR sees who has voted, and the counts once voting has closed.
-const BRANCH = 'AraOffice HR Private', KEY = 'sotm_vote';
+// HR sees who has voted, and the counts per name (while voting is open, only from a branch's third ballot, so one choice cannot be read off).
+const BRANCH = 'AraOffice HR Private', KEY = 'sotm_vote', SHOWN_FROM = 3;
 type Company = 'KJ' | 'SK';
 const COMPANIES: Company[] = ['KJ', 'SK'];
 type Month = { closes: string; candidates: Record<Company, string[]> };
@@ -42,8 +42,9 @@ export async function voteForHr(db: any, asked: string) {
   const voted = new Set(ballots.map((item) => item.employee_id));
   const closed = Boolean(config && !isOpen(config.closes));
   const name = new Map(staff.map((item) => [item.id, item.full_name]));
-  const results = config && closed ? Object.fromEntries(COMPANIES.map((company) => {
+  const results = config ? Object.fromEntries(COMPANIES.map((company) => {
     const mine = ballots.filter((item) => item.company === company);
+    if (!closed && mine.length < SHOWN_FROM) return [company, null];
     const rows = config.candidates[company].map((id) => {
       const counts = SOTM_QUESTIONS.map((_, index) => mine.filter((item) => item.answers?.[index] === id).length);
       return { id, name: name.get(id) || 'Former staff', counts, total: counts.reduce((sum, count) => sum + count, 0) };
