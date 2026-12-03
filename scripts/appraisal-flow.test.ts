@@ -40,10 +40,10 @@ const refused = (promise: Promise<unknown>, status: number) => assert.rejects(pr
 const form = APPRAISAL_FORMS.pembantu, full = (part: 'A' | 'B') => form[part].map(() => 4);
 
 (async () => {
-  assert.deepEqual((await appraisalCounts(db, id(4))), { a: 0, b: 0, hasB: true, desk: 0, hasDesk: false });
+  // Part B has no order: the second superior has the sheet before the first has submitted.
+  assert.deepEqual((await appraisalCounts(db, id(4))), { a: 0, b: 1, hasB: true, desk: 0, hasDesk: false });
   assert.equal((await appraisalCounts(db, id(3))).b, 1);
-  assert.equal((await run(4, 'appraisal_sheets', {}, { part: 'B' })).sheets.length, 0);
-  await refused(run(4, 'appraisal_marks', { id: id(203), marks: full('B') }), 409);
+  assert.equal((await run(4, 'appraisal_sheets', {}, { part: 'B' })).sheets.length, 1);
   await refused(run(2, 'appraisal_marks', { id: id(202), marks: full('B') }), 404);
   await refused(run(2, 'appraisal_marks', { id: id(201), marks: [4], submit: true }), 400);
   await run(2, 'appraisal_marks', { id: id(201), marks: [4] });

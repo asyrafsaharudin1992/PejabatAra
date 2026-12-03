@@ -4,7 +4,7 @@ import { RATES, complete, increment, partScore } from '../src/lib/appraisalScore
 import { CAREER, DIRECTORS, PAY_ROWS, PROPOSALS, currentPay, type HrPart } from '../src/lib/appraisalFlow.js';
 
 // The annual appraisal. Office HR assigns it and picks every rater (/api/status?resource=appraisal). Everyone else works from their own
-// Individual Sign In: Part A raters in Announcements, Part B superiors (in order), the HR officer and the
+// Individual Sign In: Part A raters in Announcements, Part B superiors, the HR officer and the
 // three directors in Performance Review. The staff member appraised is shown nothing.
 const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
 const text = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
@@ -18,9 +18,6 @@ const RATER = 'id,appraisal_id,employee_id,rater_name,job_title,part,seq,submitt
 const must = <T,>(result: { data: T; error: any }) => { if (result.error) throw result.error; return result.data; };
 const now = () => new Date().toISOString();
 
-// A superior has the turn when every superior before them has submitted. Peers have no order.
-const hasTurn = (rater: any, all: any[]) => rater.part === 'A' || !all.some((other) => other.appraisal_id === rater.appraisal_id && other.part === 'B' && other.seq < rater.seq && !other.submitted_at);
-
 // The numbers behind the red badges (`desk` is the HR officer's and the directors' work). The `has` flags say whether the person has such work at all (so the page that holds it is offered).
 export async function appraisalCounts(db: any, me: string) {
   const [mine, officer, approvals] = await Promise.all([
@@ -29,15 +26,11 @@ export async function appraisalCounts(db: any, me: string) {
     db.from('hr_appraisal_approvals').select('appraisal_id,seq,signed_at').eq('employee_id', me).then(must),
   ]) as any[][];
   const open = mine.filter((row) => !row.submitted_at && row.hr_appraisals.stage === 'rating');
-  const waitingB = open.filter((row) => row.part === 'B');
-  const [others, chain] = await Promise.all([
-    waitingB.length ? db.from('hr_appraisal_raters').select('appraisal_id,part,seq,submitted_at').in('appraisal_id', waitingB.map((row) => row.appraisal_id)).eq('part', 'B').then(must) : [],
-    approvals.some((row) => !row.signed_at) ? db.from('hr_appraisal_approvals').select('appraisal_id,seq,signed_at').in('appraisal_id', approvals.filter((row) => !row.signed_at).map((row) => row.appraisal_id)).then(must) : [],
-  ]) as any[][];
+  const chain = (approvals.some((row) => !row.signed_at) ? await db.from('hr_appraisal_approvals').select('appraisal_id,seq,signed_at').in('appraisal_id', approvals.filter((row) => !row.signed_at).map((row) => row.appraisal_id)).then(must) : []) as any[];
   const signing = approvals.filter((row) => !row.signed_at && !chain.some((other) => other.appraisal_id === row.appraisal_id && other.seq < row.seq && !other.signed_at));
   return {
     a: open.filter((row) => row.part === 'A').length,
-    b: waitingB.filter((row) => hasTurn(row, others)).length,
+    b: open.filter((row) => row.part === 'B').length,
     hasB: mine.some((row) => row.part === 'B'),
     desk: officer.filter((row) => row.stage === 'hr').length + signing.length,
     hasDesk: officer.length + approvals.length > 0,
@@ -128,9 +121,7 @@ export async function appraisalStaffAction(req: any, res: any, db: any, staff: {
   const sheets = async (part: 'A' | 'B') => {
     const rows = must(await db.from('hr_appraisal_raters').select(`${RATER},marks,hr_appraisals!inner(staff_name,designation,company,period,stage,questions)`).eq('employee_id', me.id).eq('part', part).order('created_at', { ascending: false }).limit(100)) as any[];
     const open = rows.filter((row) => ['rating', 'hr'].includes(row.hr_appraisals.stage));
-    const all = part === 'B' && open.length ? must(await db.from('hr_appraisal_raters').select('appraisal_id,part,seq,submitted_at').in('appraisal_id', open.map((row) => row.appraisal_id)).eq('part', 'B')) as any[] : [];
-    // A superior is not shown the sheet before their turn.
-    return open.filter((row) => hasTurn(row, all)).map((row) => ({ id: row.id, part, staffName: row.hr_appraisals.staff_name, designation: row.hr_appraisals.designation, company: row.hr_appraisals.company, period: row.hr_appraisals.period, form: row.hr_appraisals.questions as AppraisalForm, marks: row.marks || [], done: Boolean(row.submitted_at), raterName: row.rater_name }));
+    return open.map((row) => ({ id: row.id, part, staffName: row.hr_appraisals.staff_name, designation: row.hr_appraisals.designation, company: row.hr_appraisals.company, period: row.hr_appraisals.period, form: row.hr_appraisals.questions as AppraisalForm, marks: row.marks || [], done: Boolean(row.submitted_at), raterName: row.rater_name }));
   };
   if (req.method === 'GET' && action === 'appraisal_sheets') return res.status(200).json({ sheets: await sheets(req.query.part === 'B' ? 'B' : 'A') });
   if (req.method === 'POST' && action === 'appraisal_marks') {
@@ -139,10 +130,6 @@ export async function appraisalStaffAction(req: any, res: any, db: any, staff: {
     if (!row) throw fail(404, 'This form was not found.');
     if (!['rating', 'hr'].includes(row.hr_appraisals.stage)) throw fail(409, 'HR has already sent this appraisal to the directors. The marks cannot change.');
     const part = row.part as 'A' | 'B', form = row.hr_appraisals.questions as AppraisalForm;
-    if (part === 'B') {
-      const all = must(await db.from('hr_appraisal_raters').select('appraisal_id,part,seq,submitted_at').eq('appraisal_id', row.appraisal_id).eq('part', 'B')) as any[];
-      if (!hasTurn(row, all)) throw fail(409, 'It is not your turn yet.');
-    }
     const marks = form[part].map((_, index) => [1, 2, 3, 4].includes(body.marks?.[index]) ? body.marks[index] : 0);
     const full = complete(form, part, marks), submit = body.submit === true || Boolean(row.submitted_at);
     if (submit && !full) throw fail(400, 'Rate every item before you submit.');

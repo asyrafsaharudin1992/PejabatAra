@@ -87,7 +87,7 @@ export default function HRAppraisal({ staff, reminders, onReminders }: { staff: 
       {form[part][index - 1]?.[0] !== group && <p className={`mb-2 text-xs font-bold uppercase tracking-wider text-[#0b587b] ${index ? 'mt-4' : ''}`}>{group === 'ciri' ? 'Ciri-ciri Peribadi' : group === 'ilmu' ? 'Ilmu' : 'Prestasi Kerja'}</p>}
       <b>{index + 1}. {title}</b><br /><span className="text-slate-500">{text}</span></li>)}</ol></details>;
 
-  const progress = (raters: Rater[], ordered = false) => <ul className="mt-0.5">{raters.map((rater, index) => <li key={rater.id}>{ordered ? `${index + 1}. ` : ''}{rater.name} <span className={rater.done ? 'font-semibold text-emerald-600' : 'text-slate-400'}>{rater.done ? '✓ Submitted' : '· waiting'}</span></li>)}</ul>;
+  const progress = (raters: Rater[]) => <ul className="mt-0.5">{raters.map((rater) => <li key={rater.id}>{rater.name} <span className={rater.done ? 'font-semibold text-emerald-600' : 'text-slate-400'}>{rater.done ? '✓ Submitted' : '· waiting'}</span></li>)}</ul>;
   const act = async (action: string, body: Record<string, unknown>) => {
     if (!open) return false;
     setBusy(true); setError('');
@@ -126,9 +126,9 @@ export default function HRAppraisal({ staff, reminders, onReminders }: { staff: 
         <label className={label}>Form and questions<select value={draft.form} onChange={(event) => chooseForm(event.target.value as FormKey)} className={`${field} mt-1.5`}>{(['bukan', 'eksekutif'] as const).map((type) => <optgroup key={type} label={type === 'bukan' ? 'Non-Executive' : 'Executive'}>{(Object.keys(APPRAISAL_FORMS) as FormKey[]).filter((key) => APPRAISAL_FORMS[key].type === type).map((key) => <option key={key} value={key}>{APPRAISAL_FORMS[key].label}</option>)}</optgroup>)}</select></label>
         <label className={label}>Period<input value={draft.period} maxLength={60} onChange={(event) => change({ period: event.target.value })} className={`${field} mt-1.5`} /></label>
         <div className="space-y-3"><p className={label}>Part A · {peerWord} <span className="font-normal text-slate-400">(can rate at the same time)</span></p>{raters('peers')}{questions('A')}</div>
-        <div className="space-y-3"><p className={label}>Part B · {bossWord} <span className="font-normal text-slate-400">(in order)</span></p>{raters('superiors')}{questions('B')}</div>
+        <div className="space-y-3"><p className={label}>Part B · {bossWord} <span className="font-normal text-slate-400">(can rate at the same time)</span></p>{raters('superiors')}{questions('B')}</div>
       </div>
-      {checking && <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm leading-7"><p><b>{name(draft.staffId)}</b> · {form.label} · {draft.period}</p><p>Part A: {draft.peers.filter(Boolean).map(name).join(', ')}</p><p>Part B: {draft.superiors.filter(Boolean).map((id, index) => `${index + 1}. ${name(id)}`).join('  →  ')}</p><p className="text-slate-500">No {bossWord} sees another {bossWord}'s ratings.</p></div>}
+      {checking && <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm leading-7"><p><b>{name(draft.staffId)}</b> · {form.label} · {draft.period}</p><p>Part A: {draft.peers.filter(Boolean).map(name).join(', ')}</p><p>Part B: {draft.superiors.filter(Boolean).map((id, index) => `${index + 1}. ${name(id)}`).join(', ')}</p><p className="text-slate-500">No {bossWord} sees another {bossWord}'s ratings.</p></div>}
       <div className="mt-4 flex flex-wrap items-center gap-3">
         {checking ? <><button type="button" disabled={busy} onClick={() => void assign()} className={main}>{busy ? 'Saving…' : draft.id ? 'Save changes' : 'Assign'}</button><button type="button" onClick={() => setChecking(false)} className={plain}>Back</button></> : <button type="button" disabled={Boolean(problem)} onClick={() => setChecking(true)} className={main}>Review</button>}
         {draft.id && <button type="button" onClick={() => { setDraft(blank()); setChecking(false); }} className={plain}>Cancel edit</button>}
@@ -139,7 +139,7 @@ export default function HRAppraisal({ staff, reminders, onReminders }: { staff: 
       <h3 className="text-lg font-semibold">Assigned ({list?.length ?? '…'})</h3>
       {list && !list.length && <p className="mt-2 text-sm text-slate-500">None yet.</p>}
       <div className="mt-3 space-y-3">{(list || []).map((item) => <div key={item.id} className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[#dce4ed] p-3 text-sm">
-        <div className="min-w-0 leading-6"><p className="font-semibold">{item.staffName}</p><p className="text-slate-500">{APPRAISAL_FORMS[item.form]?.label} · {item.period}</p><p className="font-semibold text-[#0b587b]">{item.status}</p><p className="mt-2 font-semibold">Part A</p>{progress(item.peers)}<p className="mt-2 font-semibold">Part B</p>{progress(item.superiors, true)}
+        <div className="min-w-0 leading-6"><p className="font-semibold">{item.staffName}</p><p className="text-slate-500">{APPRAISAL_FORMS[item.form]?.label} · {item.period}</p><p className="font-semibold text-[#0b587b]">{item.status}</p><p className="mt-2 font-semibold">Part A</p>{progress(item.peers)}<p className="mt-2 font-semibold">Part B</p>{progress(item.superiors)}
           {item.private ? <p className="mt-2 text-slate-500">HR officer’s own appraisal: opened in Individual Sign In only.</p> : <button type="button" disabled={busy} onClick={() => void view(item)} className={`${main} mt-3`}>{item.stage === 'hr' ? 'Do HR part' : 'View'}</button>}</div>
         <div className="flex gap-2"><button type="button" aria-label="Edit" disabled={busy || !['rating', 'hr'].includes(item.stage)} onClick={() => edit(item)} className={small}><Pencil className="h-4 w-4" /></button><button type="button" aria-label="Delete" disabled={busy || item.stage === 'completed'} onClick={() => void remove(item)} className={small}><X className="h-4 w-4" /></button></div>
       </div>)}</div>

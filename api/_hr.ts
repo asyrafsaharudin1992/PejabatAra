@@ -984,11 +984,11 @@ export async function hrHandler(req: any, res: any) {
       return res.status(200).json({ success: true, updated: ids.length });
     }
 
-    // Staff incentive claims that Clinical Admin has approved and sent to HR (read only), plus claims already submitted and still waiting with Clinical Admin (or Dr Syafiq for doctors) so HR can see what is coming.
+    // Staff incentive claims that Clinical Admin has approved and sent to HR (read only), plus claims already submitted and still waiting with Clinical Admin so HR can see what is coming.
     if (req.method === 'GET' && action === 'incentives') {
       const month = text(req.query.month, 7);
       if (month !== 'all' && !/^\d{4}-\d{2}$/.test(month)) throw fail(400, 'Choose a month.');
-      // Claims sent to HR, plus doctor claims waiting for Dr Syafiq's approval (they come straight to HR). The form column is new: without it there are no doctor claims.
+      // Claims sent to HR, plus those still being filled in or waiting. The form column is new: without it there are no doctor claims.
       const columns = 'id,staff_id,month,branch,entries,status,admin_note,approved_by,submitted_at,decided_at,hr_submitted_at,hr_submitted_by,hr_received_at,hr_received_by,assessment_staff(name,staff_code)';
       const read = async (withForm: boolean) => {
         let query = db.from('incentive_claims').select(withForm ? `${columns},form` : columns);
@@ -1002,11 +1002,7 @@ export async function hrHandler(req: any, res: any) {
       if (error) throw error;
       // Drafts and returned claims are shown so HR sees what is being filled in; an empty draft is not worth listing.
       data = (data || []).filter((row: any) => row.hr_submitted_at || row.status === 'submitted' || (row.entries || []).length > 0);
-      // Who approves a doctor claim still waiting: Dr Syafiq, except Dr Syafiq's own claim (Dr Asyraf).
-      const waitingStaff = (data || []).filter((row: any) => row.form === 'doctor' && row.status === 'submitted').map((row: any) => row.staff_id);
-      const owners = new Map<string, string>();
-      if (waitingStaff.length) { const { data: people } = await db.from('hr_employees').select('employee_code,assessment_staff_id').in('assessment_staff_id', waitingStaff); (people || []).forEach((person: any) => owners.set(person.assessment_staff_id, person.employee_code)); }
-      return res.status(200).json({ extraCodes: await extraIncentiveCodes(db), claims: (data || []).map((row: any) => ({ approver: row.status === 'submitted' && !row.hr_submitted_at ? (row.form === 'doctor' ? (owners.get(row.staff_id) === 'ARA0002' ? 'Dr Asyraf' : 'Dr Syafiq') : 'Clinical Admin') : '', id: row.id, form: row.form === 'doctor' ? 'doctor' : 'staff', month: row.month, branch: row.branch, staffName: row.assessment_staff?.name || '', staffCode: row.assessment_staff?.staff_code || '', entries: row.entries || [], status: row.status, adminNote: row.admin_note, approvedBy: row.approved_by, submittedAt: row.submitted_at, decidedAt: row.decided_at, hrSubmittedAt: row.hr_submitted_at, hrSubmittedBy: row.hr_submitted_by, hrReceivedAt: row.hr_received_at, hrReceivedBy: row.hr_received_by || '' })) });
+      return res.status(200).json({ extraCodes: await extraIncentiveCodes(db), claims: (data || []).map((row: any) => ({ approver: row.status === 'submitted' && !row.hr_submitted_at ? 'Clinical Admin' : '', id: row.id, form: row.form === 'doctor' ? 'doctor' : 'staff', month: row.month, branch: row.branch, staffName: row.assessment_staff?.name || '', staffCode: row.assessment_staff?.staff_code || '', entries: row.entries || [], status: row.status, adminNote: row.admin_note, approvedBy: row.approved_by, submittedAt: row.submitted_at, decidedAt: row.decided_at, hrSubmittedAt: row.hr_submitted_at, hrSubmittedBy: row.hr_submitted_by, hrReceivedAt: row.hr_received_at, hrReceivedBy: row.hr_received_by || '' })) });
     }
     // The Incentive Allowance summary of a month, one sheet for each branch (the layout HR uses): what each person was paid, by column. The amounts come from the
     // approved incentive claims (staff and doctor forms) sent to HR and from the approved AraCare claims; Bonus, Outstanding payment and Other deduction are typed by
@@ -1204,43 +1200,20 @@ export async function hrHandler(req: any, res: any) {
       if (error) throw error;
       return res.status(200).json({ success: true });
     }
-    // Doctor claims are approved here, not by Clinical Admin: Dr Syafiq approves every doctor's claim, and Dr Asyraf approves Dr Syafiq's own.
-    // An approved claim joins the claims sent to HR (ready to be marked Received); a returned one goes back to the doctor with the reason.
-    if (req.method === 'POST' && action === 'incentive_doctor_decide') {
-      const { data: claim, error } = await db.from('incentive_claims').select('id,status,form,entries,staff_id').eq('id', text(body.id, 60)).maybeSingle();
-      if (error) throw error;
-      if (!claim || claim.form !== 'doctor') throw fail(404, 'Claim not found.');
-      if (claim.status !== 'submitted') throw fail(409, 'This claim is not waiting for approval.');
-      const { data: owner } = await db.from('hr_employees').select('employee_code').eq('assessment_staff_id', claim.staff_id).maybeSingle();
-      const approver = owner?.employee_code === 'ARA0002' ? 'Dr Asyraf' : 'Dr Syafiq';
-      if (text(body.as, 40) !== approver) throw fail(403, `This claim is approved by ${approver}.`);
-      const note = text(body.note, 300);
-      if (body.decision === 'return') {
-        if (!note) throw fail(400, 'Say why the claim is returned.');
-        const { error: saveError } = await db.from('incentive_claims').update({ status: 'returned', admin_note: note, approved_by: '', decided_at: now, updated_at: now }).eq('id', claim.id);
-        if (saveError) throw saveError;
-        return res.status(200).json({ success: true });
-      }
-      const entries = (claim.entries || []).map((entry: any) => ({ ...entry, review: 'approved', reason: '' }));
-      const { error: saveError } = await db.from('incentive_claims').update({ status: 'approved', entries, admin_note: note, approved_by: approver, decided_at: now, hr_submitted_at: now, hr_submitted_by: approver, updated_at: now }).eq('id', claim.id);
-      if (saveError) throw saveError;
-      return res.status(200).json({ success: true });
-    }
     // The red numbers on the HR menu: what is waiting for HR to decide or receive. A part whose table or column is not set up yet counts as zero.
     if (req.method === 'GET' && action === 'hr_badges') {
       const count = async (work: () => PromiseLike<{ count: number | null; error: any }>) => { try { const { count: total, error } = await work(); return error ? 0 : total || 0; } catch { return 0; } };
       // Performance Reviews: everything waiting on HR = submitted reviews not received yet + reminders that are due soon (the 'Due soon' status only, not upcoming or overdue).
       const reminderDue = await loadReviewReminders(db).then((result: any) => (result.reminders || []).filter((item: any) => item.status === 'due').length, () => 0);
-      const [leave, reviews, doctorClaims, claimsToReceive, careToReceive, requestsWaiting] = await Promise.all([
+      const [leave, reviews, claimsToReceive, careToReceive, requestsWaiting] = await Promise.all([
         count(() => db.from('hr_leave_requests').select('id', { count: 'exact', head: true }).eq('status', 'supervisor_approved')),
         count(() => db.from('hr_reviews').select('id', { count: 'exact', head: true }).eq('status', 'submitted').is('hr_received_on', null)),
-        count(() => db.from('incentive_claims').select('id', { count: 'exact', head: true }).eq('form', 'doctor').eq('status', 'submitted')),
         count(() => db.from('incentive_claims').select('id', { count: 'exact', head: true }).not('hr_submitted_at', 'is', null).is('hr_received_at', null)),
         count(() => db.from('care_claims').select('id', { count: 'exact', head: true }).eq('status', 'approved').is('hr_received_at', null)),
         db.from('hr_attendance_requests').select('reason').eq('status', 'supervisor_approved').limit(500).then((result: any) => result.error ? [] : result.data || [], () => []),
       ]);
       const missed = (requestsWaiting as any[]).filter((row) => /^forgot to clock/i.test(String(row.reason || '').trim())).length;
-      return res.status(200).json({ leave, reviews: reviews + reminderDue, incentive: doctorClaims + claimsToReceive + careToReceive, attendanceMissed: missed, attendanceOt: (requestsWaiting as any[]).length - missed });
+      return res.status(200).json({ leave, reviews: reviews + reminderDue, incentive: claimsToReceive + careToReceive, attendanceMissed: missed, attendanceOt: (requestsWaiting as any[]).length - missed });
     }
     // HR > Miscellaneous: important links, posters and notes that HR keeps for itself (and shares by WhatsApp).
     // The department letterheads of Create Memo: the e-mail and phone printed beside the company details for each department (HR, Operation, Admin, Finance ...). They are kept here,

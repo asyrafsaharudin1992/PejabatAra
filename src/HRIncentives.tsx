@@ -70,20 +70,6 @@ export function HRIncentives({ onError, embedded = false }: { onError: (message:
     } catch (cause) { const message = cause instanceof Error ? cause.message : 'Unable to save.'; setProblem(message); onError(message); }
     finally { setBusy(false); }
   };
-  // Dr Syafiq (or Dr Asyraf for Dr Syafiq's own claim) approves or returns a doctor claim.
-  const decide = async (claim: Claim, decision: 'approve' | 'return') => {
-    let note = '';
-    if (decision === 'return') { note = (window.prompt(`Why is this claim returned to ${claim.staffName}?`) || '').trim(); if (!note) return; }
-    else if (!window.confirm(`Approve ${claim.staffName}'s ${monthLabel(claim.month)} claim (${rm(claimTotal(claim.entries))}) as ${claim.approver}?`)) return;
-    setBusy(true); setProblem('');
-    try {
-      const response = await officeFetch('/api/status?resource=hr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'incentive_doctor_decide', id: claim.id, decision, as: claim.approver, note }) });
-      const result = await response.json();
-      if (result.error) throw new Error(result.error);
-      load();
-    } catch (cause) { const message = cause instanceof Error ? cause.message : 'Unable to save.'; setProblem(message); onError(message); }
-    finally { setBusy(false); }
-  };
   const field = 'h-9 min-w-0 rounded-lg border border-slate-200 bg-white px-1.5 text-[11px] sm:h-10 sm:rounded-xl sm:px-3 sm:text-sm';
   const sent = (claim: Claim) => claim.hrSubmittedAt ? new Date(claim.hrSubmittedAt).toLocaleDateString('en-GB') : '';
 
@@ -140,7 +126,6 @@ export function HRIncentives({ onError, embedded = false }: { onError: (message:
             {claim.hrSubmittedAt && (claim.hrReceivedAt
               ? <p>Received {new Date(claim.hrReceivedAt).toLocaleDateString('en-GB')}{claim.hrReceivedBy ? ` by ${claim.hrReceivedBy}` : ''} <button onClick={() => void mark([claim.id], false)} disabled={busy} className="ml-1 inline-flex items-center gap-1 font-semibold text-slate-500 disabled:opacity-50"><Undo2 className="h-3 w-3" />Undo</button></p>
               : <button onClick={() => void mark([claim.id], true)} disabled={busy} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 disabled:opacity-50">Mark received</button>)}
-            {!claim.hrSubmittedAt && claim.status === 'submitted' && claim.form === 'doctor' && <span className="flex gap-1.5"><button onClick={() => void decide(claim, 'approve')} disabled={busy} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 disabled:opacity-50">Approve</button><button onClick={() => void decide(claim, 'return')} disabled={busy} className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-semibold text-rose-700 disabled:opacity-50">Return</button></span>}
           </div>}
         </li>; })}</ul>
         <div className="hidden sm:block"><table className="w-full min-w-[820px] text-left text-sm">
@@ -153,7 +138,7 @@ export function HRIncentives({ onError, embedded = false }: { onError: (message:
               <td className="py-3 pr-4 text-xs" onClick={(event) => event.stopPropagation()}>{!claim.hrSubmittedAt && claim.status !== 'submitted'
                 ? <span className="inline-block rounded-full bg-slate-100 px-2.5 py-1 font-bold text-slate-600">{claim.status === 'returned' ? 'Returned to staff' : 'Not submitted yet'}</span>
                 : !claim.hrSubmittedAt
-                ? <span><span className="inline-block rounded-full bg-amber-50 px-2.5 py-1 font-bold text-amber-800">Waiting for {claim.approver || 'approval'}</span>{claim.form === 'doctor' && <span className="mt-1 flex gap-1.5"><button onClick={() => void decide(claim, 'approve')} disabled={busy} className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50">Approve</button><button onClick={() => void decide(claim, 'return')} disabled={busy} className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50">Return</button></span>}</span>
+                ? <span><span className="inline-block rounded-full bg-amber-50 px-2.5 py-1 font-bold text-amber-800">Waiting for {claim.approver || 'approval'}</span></span>
                 : claim.hrReceivedAt
                 ? <span><span className="inline-block rounded-full bg-teal-50 px-2.5 py-1 font-bold text-teal-700">Received {new Date(claim.hrReceivedAt).toLocaleDateString('en-GB')}</span>{claim.hrReceivedBy && <span className="block text-slate-400">by {claim.hrReceivedBy}</span>}<button onClick={() => void mark([claim.id], false)} disabled={busy} className="mt-1 inline-flex items-center gap-1 text-slate-400 hover:text-rose-600 disabled:opacity-50"><Undo2 className="h-3 w-3" />Undo</button></span>
                 : <button onClick={() => void mark([claim.id], true)} disabled={busy} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50">Mark received</button>}</td>
