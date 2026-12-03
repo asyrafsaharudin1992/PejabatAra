@@ -10,8 +10,8 @@ const CLINICAL_FORMS_KEY = 'clinical_print_forms';
 const CV_KEY = 'ca_cash_voucher_numbers';
 const VIDEO_KEY = 'ca_video';
 
-// The training video is a Google Drive file. Only its file id is kept (never the share link), and it
-// is only sent to signed-in CA accounts, so it never sits in the public repo.
+// Training videos are Google Drive files. Only their file ids are kept (never the share links), and they
+// are only sent to signed-in CA accounts, so it never sits in the public repo.
 const driveFileId = (value: unknown) => String(value ?? '').match(/^https:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=)([\w-]{20,80})/)?.[1] || '';
 
 async function stateBranch(db: any) {
@@ -136,9 +136,16 @@ export default async function handler(req: any, res: any) {
     const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
     if (!body.payload || typeof body.payload !== 'object' || Array.isArray(body.payload)) return res.status(400).json({ error: 'A valid portal payload is required.' });
     if (scope === 'video') {
-      const fileId = driveFileId(body.payload.url);
-      if (body.payload.url && !fileId) return res.status(400).json({ error: 'Paste a Google Drive file link (drive.google.com/file/d/...).' });
-      body.payload = { fileId, title: String(body.payload.title ?? '').trim().slice(0, 120) };
+      // The whole list is saved at once. A new video arrives with its share link, a kept one with its file id.
+      const list = body.payload.videos;
+      if (!Array.isArray(list) || list.length > 50) return res.status(400).json({ error: 'Please refresh the page and try again.' });
+      const videos = list.map((item: any) => ({
+        fileId: item?.url ? driveFileId(item.url) : String(item?.fileId ?? '').match(/^[\w-]{20,80}$/)?.[0] || '',
+        title: String(item?.title ?? '').trim().slice(0, 120),
+      }));
+      if (videos.some((item: any) => !item.fileId)) return res.status(400).json({ error: 'Paste a Google Drive file link (drive.google.com/file/d/...).' });
+      if (new Set(videos.map((item: any) => item.fileId)).size !== videos.length) return res.status(400).json({ error: 'That video is already in the list.' });
+      body.payload = { videos };
     }
     if (scope === 'procedures' && body.photo) await uploadProcedurePhoto(db, body);
     if (formsScope && body.file) await uploadFormFile(db, body);
