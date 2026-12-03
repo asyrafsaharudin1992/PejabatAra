@@ -2,12 +2,19 @@ import { branchId } from './_office-db.js';
 import { SOTM_QUESTIONS } from '../src/lib/sotmQuestions.js';
 
 // Staff of the Month voting. HR keeps, for each month, the closing date and time (Malaysia) and the staff who can be chosen at each branch; staff vote once
-// (and may change it until the closing date) from Announcements, for their own branch. Who chose whom is never returned to anyone:
+// (and may change it until the closing date) from Announcements, for their own branch; the directors, the office staff and Quality
+// Control vote for both branches. Who chose whom is never returned to anyone:
 // HR sees who has voted, and the counts per name (while voting is open, only from a branch's third ballot, so one choice cannot be read off).
 const BRANCH = 'AraOffice HR Private', KEY = 'sotm_vote', SHOWN_FROM = 3;
 type Company = 'KJ' | 'SK';
 const COMPANIES: Company[] = ['KJ', 'SK'];
 type Month = { closes: string; candidates: Record<Company, string[]> };
+const NAMES: Record<Company, string> = { KJ: 'Kajang', SK: 'Seri Kembangan' };
+const BOTH = /^\s*(CEO|CHRO|COO|CPO)\b|^\s*(ADMIN ASSISTANT|FINANCE ADMINISTRATIVE OFFICER|HR ADMINISTRATIVE OFFICER|QUALITY CONTROL OFFICER)\s*$/i;
+const branchesOf = (person: { company: Company; designation?: string | null }): Company[] => BOTH.test(String(person.designation || '')) ? COMPANIES : [person.company];
+// A ballot row holds a list of answers for the voter's own branch, or {KJ, SK} for someone who votes in both.
+type Ballot = Partial<Record<Company, string[]>>;
+const ballotOf = (row: { company: Company; answers: any } | null | undefined): Ballot => !row ? {} : Array.isArray(row.answers) ? { [row.company]: row.answers } : row.answers || {};
 
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 const nowMy = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16);
@@ -38,22 +45,22 @@ export async function voteForHr(db: any, asked: string) {
   const staff = await monthStaff(db, month);
   const { data, error } = await db.from('hr_sotm_votes').select('employee_id,company,answers').eq('month', month).limit(500);
   if (error && !missingTable(error)) throw error;
-  const ballots = (data || []) as { employee_id: string; company: Company; answers: string[] }[];
-  const voted = new Set(ballots.map((item) => item.employee_id));
+  const ballots = ((data || []) as { employee_id: string; company: Company; answers: any }[]).map((item) => ({ employee_id: item.employee_id, ballot: ballotOf(item) }));
+  const voted = new Map(ballots.map((item) => [item.employee_id, COMPANIES.filter((company) => item.ballot[company])]));
   const closed = Boolean(config && !isOpen(config.closes));
   const name = new Map(staff.map((item) => [item.id, item.full_name]));
   const results = config ? Object.fromEntries(COMPANIES.map((company) => {
-    const mine = ballots.filter((item) => item.company === company);
+    const mine = ballots.flatMap((item) => item.ballot[company] ? [item.ballot[company]!] : []);
     if (!closed && mine.length < SHOWN_FROM) return [company, null];
     const rows = config.candidates[company].map((id) => {
-      const counts = SOTM_QUESTIONS.map((_, index) => mine.filter((item) => item.answers?.[index] === id).length);
+      const counts = SOTM_QUESTIONS.map((_, index) => mine.filter((answers) => answers[index] === id).length);
       return { id, name: name.get(id) || 'Former staff', counts, total: counts.reduce((sum, count) => sum + count, 0) };
     });
     return [company, { ballots: mine.length, rows: rows.sort((x, y) => y.total - x.total || y.counts[y.counts.length - 1] - x.counts[x.counts.length - 1] || x.name.localeCompare(y.name)) }];
   })) : null;
   return {
     setUp: !error, month, config, closed, results,
-    staff: staff.map((item) => ({ id: item.id, name: item.full_name, company: item.company, designation: item.designation || '', canVote: item.status === 'Active' && Boolean(item.assessment_staff_id), voted: voted.has(item.id) })),
+    staff: staff.map((item) => ({ id: item.id, name: item.full_name, company: item.company, designation: item.designation || '', canVote: item.status === 'Active' && Boolean(item.assessment_staff_id), votesIn: branchesOf(item), voted: voted.get(item.id) || [] })),
   };
 }
 
@@ -73,44 +80,54 @@ export async function saveVote(db: any, body: any, userId: string) {
 }
 
 // ---- Individual Sign In
-// The vote open to this person now: the latest month still open that has names for their branch.
+// The vote open to this person now: the latest month still open that has names for a branch they vote in.
 async function openVote(db: any, staffId: string) {
   const open = Object.entries(await loadMonths(db)).filter(([, item]) => isOpen(item.closes)).sort(([x], [y]) => y.localeCompare(x));
   if (!open.length) return null;
-  const { data: me, error } = await db.from('hr_employees').select('id,company,status').eq('assessment_staff_id', staffId).maybeSingle();
+  const { data: me, error } = await db.from('hr_employees').select('id,company,designation,status').eq('assessment_staff_id', staffId).maybeSingle();
   if (error) throw error;
   if (!me || me.status !== 'Active' || !COMPANIES.includes(me.company)) return null;
-  const company = me.company as Company;
-  const found = open.find(([, item]) => item.candidates[company]?.length);
-  return found ? { month: found[0], closes: found[1].closes, company, me: me.id as string, ids: found[1].candidates[company].filter((id) => id !== me.id) } : null;
+  const mine = branchesOf(me);
+  const found = open.find(([, item]) => mine.some((company) => item.candidates[company]?.length));
+  if (!found) return null;
+  const [month, config] = found;
+  return { month, closes: config.closes, company: me.company as Company, me: me.id as string, branches: mine.filter((company) => config.candidates[company]?.length).map((company) => ({ company, ids: config.candidates[company].filter((id) => id !== me.id) })) };
 }
 
-// For the red number on Announcements: voting is open to this person and they have not voted. One small read when no voting is open.
+async function myRow(db: any, month: string, employee: string) {
+  const { data, error } = await db.from('hr_sotm_votes').select('company,answers').eq('month', month).eq('employee_id', employee).maybeSingle();
+  if (error) throw error;
+  return data as { company: Company; answers: any } | null;
+}
+
+// For the red number on Announcements: voting is open to this person and a branch of theirs is still to be voted. One small read when no voting is open.
 export async function voteWaiting(db: any, staffId: string) {
   const vote = await openVote(db, staffId);
   if (!vote) return false;
-  const { count, error } = await db.from('hr_sotm_votes').select('month', { count: 'exact', head: true }).eq('month', vote.month).eq('employee_id', vote.me);
-  if (error) throw error;
-  return !count;
+  const ballot = ballotOf(await myRow(db, vote.month, vote.me));
+  return vote.branches.some((item) => !ballot[item.company]);
 }
 
 export async function voteFor(db: any, staffId: string) {
   const vote = await openVote(db, staffId);
-  if (!vote) return { vote: null };
-  const { data: ballot, error } = await db.from('hr_sotm_votes').select('answers').eq('month', vote.month).eq('employee_id', vote.me).maybeSingle();
-  if (missingTable(error)) return { vote: null };
+  if (!vote) return { votes: [] };
+  let row: Awaited<ReturnType<typeof myRow>>;
+  try { row = await myRow(db, vote.month, vote.me); } catch (error) { if (missingTable(error)) return { votes: [] }; throw error; }
+  const ballot = ballotOf(row);
+  const { data: people, error } = await db.from('hr_employees').select('id,full_name').in('id', vote.branches.flatMap((item) => item.ids)).order('full_name');
   if (error) throw error;
-  const { data: people, error: peopleError } = await db.from('hr_employees').select('id,full_name').in('id', vote.ids).order('full_name');
-  if (peopleError) throw peopleError;
-  return { vote: { month: vote.month, closes: vote.closes, candidates: (people || []).map((item: any) => ({ id: item.id, name: item.full_name })), answers: ballot?.answers || null } };
+  return { votes: vote.branches.map((item) => ({ month: vote.month, closes: vote.closes, company: item.company, branch: NAMES[item.company], candidates: (people || []).filter((person: any) => item.ids.includes(person.id)).map((person: any) => ({ id: person.id, name: person.full_name })), answers: ballot[item.company] || null })) };
 }
 
 export async function castVote(db: any, staffId: string, body: any) {
   const vote = await openVote(db, staffId);
-  if (!vote || vote.month !== body.month) throw fail('Voting has closed.', 409);
+  const chosen = vote?.branches.find((item) => item.company === (body.company || vote.company));
+  if (!vote || vote.month !== body.month || !chosen) throw fail('Voting has closed.', 409);
   const answers: string[] = SOTM_QUESTIONS.map((_, index) => String(body.answers?.[index] || ''));
-  if (!answers.every((id) => vote.ids.includes(id))) throw fail('Choose one name for every question.');
-  const { error } = await db.from('hr_sotm_votes').upsert({ month: vote.month, employee_id: vote.me, company: vote.company, answers, updated_at: new Date().toISOString() }, { onConflict: 'month,employee_id' });
+  if (!answers.every((id) => chosen.ids.includes(id))) throw fail('Choose one name for every question.');
+  const ballot: Ballot = { ...ballotOf(await myRow(db, vote.month, vote.me)), [chosen.company]: answers };
+  const alone = Object.keys(ballot).length === 1 && ballot[vote.company];
+  const { error } = await db.from('hr_sotm_votes').upsert({ month: vote.month, employee_id: vote.me, company: vote.company, answers: alone || ballot, updated_at: new Date().toISOString() }, { onConflict: 'month,employee_id' });
   if (missingTable(error)) throw notSetUp();
   if (error) throw error;
   return await voteFor(db, staffId);

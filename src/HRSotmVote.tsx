@@ -5,7 +5,7 @@ import { SOTM_QUESTIONS } from './lib/sotmQuestions';
 
 type Company = 'KJ' | 'SK';
 const BRANCHES: [Company, string][] = [['KJ', 'Kajang'], ['SK', 'Seri Kembangan']];
-type Staff = { id: string; name: string; company: Company; designation: string; canVote: boolean; voted: boolean };
+type Staff = { id: string; name: string; company: Company; designation: string; canVote: boolean; votesIn: Company[]; voted: Company[] };
 type Row = { id: string; name: string; counts: number[]; total: number };
 type Data = { setUp: boolean; month: string; config: { closes: string; candidates: Record<Company, string[]> } | null; closed: boolean; results: Record<Company, { ballots: number; rows: Row[] } | null> | null; staff: Staff[] };
 
@@ -66,7 +66,7 @@ export default function HRSotmVote({ onError }: { onError: (message: string) => 
   return <div className="space-y-4">
     {!data.setUp && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Voting is not set up yet. System Admin needs to run the latest database migration first.</p>}
     <form onSubmit={submit} className={`${card} space-y-4`}>
-      <div><h3 className="text-lg font-semibold">Staff of the Month voting</h3><p className="mt-1 text-sm text-slate-500">Every staff member, doctors included, votes once under Announcements for their own branch, and cannot choose themselves. Nobody sees who chose whom.</p>
+      <div><h3 className="text-lg font-semibold">Staff of the Month voting</h3><p className="mt-1 text-sm text-slate-500">Every staff member, doctors included, votes once under Announcements for their own branch (directors, office staff and Quality Control vote for both), and cannot choose themselves. Nobody sees who chose whom.</p>
         {data.config && <p className={`mt-2 text-sm font-semibold ${running ? 'text-emerald-600' : 'text-slate-500'}`}>{running ? 'Voting is open.' : 'Voting is closed.'}</p>}</div>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className={label}>Month<select value={data.month} disabled={busy} onChange={(event) => load(event.target.value)} className={field}>{monthChoices(data.month).map((item) => <option key={item} value={item}>{monthName(item)}</option>)}</select></label>
@@ -79,11 +79,11 @@ export default function HRSotmVote({ onError }: { onError: (message: string) => 
         {running && <button type="button" disabled={busy} onClick={() => { if (window.confirm('Close voting now? Staff can no longer vote.')) void save(nowMy(), 'Voting is closed.'); }} className="h-11 rounded-xl border border-rose-200 px-5 text-sm font-semibold text-rose-700">Close voting now</button>}</div>
     </form>
     {data.config && BRANCHES.map(([company, name]) => {
-      const voters = data.staff.filter((item) => item.company === company && item.canVote), done = voters.filter((item) => item.voted).length, result = data.results?.[company];
+      const voters = data.staff.filter((item) => item.votesIn.includes(company) && item.canVote), done = voters.filter((item) => item.voted.includes(company)).length, result = data.results?.[company];
       if (!data.config!.candidates[company].length) return null;
       return <section key={company} className={`${card} space-y-3`}>
         <h3 className="text-base font-semibold">{name} · {done} of {voters.length} have voted</h3>
-        {voters.length > done && <details className="text-sm"><summary className="cursor-pointer text-slate-600">Not voted yet ({voters.length - done})</summary><p className="mt-1 text-slate-500">{voters.filter((item) => !item.voted).map((item) => item.name).join(', ')}</p></details>}
+        {voters.length > done && <details className="text-sm"><summary className="cursor-pointer text-slate-600">Not voted yet ({voters.length - done})</summary><p className="mt-1 text-slate-500">{voters.filter((item) => !item.voted.includes(company)).map((item) => item.name).join(', ')}</p></details>}
         {!result ? <p className="text-sm text-slate-500">The chart appears from the third vote, so that nobody’s choice can be worked out.</p> : <><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{data.closed ? 'Final result' : 'So far'} · {result.ballots} ballots</p><Chart rows={result.rows} /><details className="text-sm"><summary className="cursor-pointer text-slate-600">Count by question</summary><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm">
           <thead className="text-xs uppercase text-slate-400"><tr><th className="py-2 pr-3">Staff</th>{SOTM_QUESTIONS.map(([title], index) => <th key={title} title={title} className="px-1.5 text-right">{index === SOTM_QUESTIONS.length - 1 ? 'SOTM' : `Q${index + 1}`}</th>)}<th className="pl-3 text-right">Total</th></tr></thead>
           <tbody className="divide-y divide-slate-100">{result.rows.map((row, at) => <tr key={row.id} className={at === 0 && row.total ? 'bg-amber-50 font-semibold' : ''}><td className="py-2 pr-3">{row.name}</td>{row.counts.map((count, index) => <td key={index} className="px-1.5 text-right tabular-nums">{count}</td>)}<td className="pl-3 text-right font-bold tabular-nums">{row.total}</td></tr>)}</tbody></table>
