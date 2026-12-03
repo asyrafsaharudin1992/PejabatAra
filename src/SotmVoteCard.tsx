@@ -6,13 +6,14 @@ import { SOTM_INTRO, SOTM_QUESTIONS } from './lib/sotmQuestions';
 type Vote = { month: string; closes: string; candidates: { id: string; name: string }[]; answers: string[] | null };
 
 // Staff of the Month voting at the top of Announcements. Drawn by the app, so no picture is downloaded.
-export default function SotmVoteCard() {
+export default function SotmVoteCard({ onWaiting }: { onWaiting: (waiting: number) => void }) {
   const [vote, setVote] = useState<Vote | null>(null);
   const [open, setOpen] = useState(false);
   const [answers, setAnswers] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => { assessmentFetch('action=sotm_vote').then((result) => setVote(result.vote)).catch(() => setVote(null)); }, []);
+  useEffect(() => { if (vote) onWaiting(vote.answers ? 0 : 1); }, [vote]);
   if (!vote) return null;
   // The closing time is kept as Malaysia time, so it is read and shown without shifting.
   const at = (value: string, options: Intl.DateTimeFormatOptions) => new Date(`${value}Z`).toLocaleString('en-GB', { ...options, timeZone: 'UTC' });

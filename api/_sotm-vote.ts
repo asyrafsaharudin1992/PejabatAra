@@ -84,6 +84,15 @@ async function openVote(db: any, staffId: string) {
   return found ? { month: found[0], closes: found[1].closes, company, me: me.id as string, ids: found[1].candidates[company].filter((id) => id !== me.id) } : null;
 }
 
+// For the red number on Announcements: voting is open to this person and they have not voted. One small read when no voting is open.
+export async function voteWaiting(db: any, staffId: string) {
+  const vote = await openVote(db, staffId);
+  if (!vote) return false;
+  const { count, error } = await db.from('hr_sotm_votes').select('month', { count: 'exact', head: true }).eq('month', vote.month).eq('employee_id', vote.me);
+  if (error) throw error;
+  return !count;
+}
+
 export async function voteFor(db: any, staffId: string) {
   const vote = await openVote(db, staffId);
   if (!vote) return { vote: null };

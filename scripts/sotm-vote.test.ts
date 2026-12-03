@@ -1,15 +1,16 @@
 // Staff of the Month voting against an in-memory database (nothing real is read or written): npx tsx scripts/sotm-vote.test.ts
 import assert from 'node:assert';
-import { castVote, saveVote, voteFor, voteForHr } from '../api/_sotm-vote.js';
+import { castVote, saveVote, voteFor, voteForHr, voteWaiting } from '../api/_sotm-vote.js';
 import { SOTM_QUESTIONS } from '../src/lib/sotmQuestions.js';
 
 const person = (n: number, company: string) => ({ id: `e${n}`, full_name: `P${n}`, company, designation: 'CLINIC ASSISTANT', assessment_staff_id: `s${n}`, status: 'Active' });
 const tables: Record<string, any[]> = { branches: [{ id: 'b', name: 'AraOffice HR Private' }], portal_state: [], hr_sotm_votes: [], hr_employees: [person(1, 'KJ'), person(2, 'KJ'), person(3, 'KJ'), person(4, 'SK'), person(5, 'SK')] };
 const db: any = { from(name: string) {
   const tests: ((row: any) => boolean)[] = []; let one = false, written: any = null;
-  const q: any = { select: () => q, order: () => q, limit: () => q, eq(k: string, v: unknown) { tests.push((r) => r[k] === v); return q; }, in(k: string, v: unknown[]) { tests.push((r) => v.includes(r[k])); return q; }, maybeSingle() { one = true; return q; },
+  let head = false;
+  const q: any = { select: (_columns?: string, options?: { head?: boolean }) => { head = Boolean(options?.head); return q; }, order: () => q, limit: () => q, eq(k: string, v: unknown) { tests.push((r) => r[k] === v); return q; }, in(k: string, v: unknown[]) { tests.push((r) => v.includes(r[k])); return q; }, maybeSingle() { one = true; return q; },
     upsert(value: any, options: { onConflict: string }) { written = value; const keys = options.onConflict.split(','); const at = tables[name].findIndex((r) => keys.every((k) => r[k] === value[k])); if (at < 0) tables[name].push({ ...value }); else Object.assign(tables[name][at], value); return q; },
-    then(done: any, failed: any) { const rows = tables[name].filter((r) => tests.every((test) => test(r))); return Promise.resolve({ data: written ? null : one ? rows[0] || null : rows, error: null }).then(done, failed); } };
+    then(done: any, failed: any) { const rows = tables[name].filter((r) => tests.every((test) => test(r))); return Promise.resolve({ count: head ? rows.length : null, data: written ? null : one ? rows[0] || null : rows, error: null }).then(done, failed); } };
   return q;
 } };
 const all = (id: string) => SOTM_QUESTIONS.map(() => id);
@@ -24,7 +25,9 @@ const refused = async (work: Promise<unknown>) => { await assert.rejects(work); 
   await refused(castVote(db, 's1', { month: '2026-11', answers: all('e1') }));
   await refused(castVote(db, 's3', { month: '2026-11', answers: all('e4') }));
   await refused(castVote(db, 's3', { month: '2026-11', answers: ['e1'] }));
+  assert.equal(await voteWaiting(db, 's3'), true);
   await castVote(db, 's3', { month: '2026-11', answers: all('e1') });
+  assert.equal(await voteWaiting(db, 's3'), false);
   await castVote(db, 's3', { month: '2026-11', answers: all('e2') });
   assert.equal(tables.hr_sotm_votes.length, 1);
   // While open HR sees who has voted, not the counts.

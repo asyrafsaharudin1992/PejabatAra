@@ -7,7 +7,7 @@ import { individualPreviewAdmin } from './_individual-preview.js';
 import { careAction, careWaitingCount, isCooTitle } from './_care.js';
 import { attendanceStaffAction } from './_attendance.js';
 import { announcementsFor, recordRead } from './_announcements.js';
-import { castVote, voteFor } from './_sotm-vote.js';
+import { castVote, voteFor, voteWaiting } from './_sotm-vote.js';
 import { fluFormFor, fluFormSave, fluFormVaccine, fluFormWaiting } from './_staff-forms.js';
 import { pdfFormStaffAction, pdfFormWaiting } from './_pdf-forms.js';
 import { closeIfFinished, LEAVER_ACTIONS, leaverOf } from './_leaver.js';
@@ -876,14 +876,16 @@ async function staffAction(req: any, res: any, action: string, body: any) {
     const cpoOffice = /\bCPO\b/i.test(String(designation || ''));
     // The red number on the Announcements icon (only for the staff who must read them).
     // Both are looked up together, so the form adds no waiting.
-    const [announced, fluWaiting, formsWaiting] = await Promise.all([
+    const [announced, fluWaiting, formsWaiting, ballotWaiting] = await Promise.all([
       announcementsFor(db, staff.id, false).catch(() => null),   // announcements not set up yet
       fluFormWaiting(db, staff.id).catch(() => false),          // the form is not set up yet
       pdfFormWaiting(db, staff.id).catch(() => 0),
+      voteWaiting(db, staff.id).catch(() => false),             // Staff of the Month voting not set up yet
     ]);
     if (announced) { announcementsListed = announced.listed; announcementsUnread = announced.items.filter((item) => !item.readAt).length; }
     if (fluWaiting) announcementsUnread += 1;
     announcementsUnread += formsWaiting;
+    if (ballotWaiting) announcementsUnread += 1;
     // Staff see their latest try; its attempt_no is how many tries they have made.
     const byQuiz = new Map<string, any>();
     for (const row of attempts || []) if (!byQuiz.has(row.quiz_id) || row.attempt_no > byQuiz.get(row.quiz_id).attempt_no) byQuiz.set(row.quiz_id, row);

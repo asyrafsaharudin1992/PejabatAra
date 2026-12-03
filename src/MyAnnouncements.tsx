@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, FileText } from 'lucide-react';
 import { assessmentFetch } from './AssessmentRoom';
 import FluForm from './FluForm';
@@ -14,7 +14,10 @@ export default function MyAnnouncements({ onChange }: { onChange: (unread: numbe
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState('');
-  const show = (result: Data) => { setData(result); onChange(result.items.filter((item) => !item.readAt).length); };
+  // The red number: announcements still to record (only for those who must), plus a Staff of the Month vote not yet cast.
+  const unreadNow = useRef(0), voteNow = useRef(0);
+  const count = () => onChange(unreadNow.current + voteNow.current);
+  const show = (result: Data) => { setData(result); unreadNow.current = result.listed ? result.items.filter((item) => !item.readAt).length : 0; count(); };
   useEffect(() => { assessmentFetch('action=announcements').then(show).catch((cause: Error) => setError(cause.message)); }, []);
   const record = async (item: Item) => {
     setSaving(item.id); setError('');
@@ -24,7 +27,7 @@ export default function MyAnnouncements({ onChange }: { onChange: (unread: numbe
   };
   if (!data) return error ? <p className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p> : <p className="text-sm text-slate-500">Loading…</p>;
   // HR's influenza form sits above the announcements; answering it takes one off the red number.
-  const flu = <><SotmVoteCard /><MyPdfForms onSubmitted={() => onChange(data.items.filter((item) => !item.readAt).length)} /><FluForm onAnswered={() => onChange(data.items.filter((item) => !item.readAt).length)} /></>;
+  const flu = <><SotmVoteCard onWaiting={(waiting) => { voteNow.current = waiting; count(); }} /><MyPdfForms onSubmitted={count} /><FluForm onAnswered={count} /></>;
   if (!data.items.length) return <div className="space-y-4">{flu}<p className="rounded-2xl bg-white p-5 text-sm text-slate-600 shadow-sm">No announcements yet.</p></div>;
   const unread = data.listed ? data.items.filter((item) => !item.readAt).length : 0;
   const audienceOf = (value: string) => /^semua staf$/i.test(value.trim()) ? 'All staff' : value;
