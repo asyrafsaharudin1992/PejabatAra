@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { officeFetch } from './lib/officeApi';
 import { card } from './AssessmentStaff';
 import { SOTM_QUESTIONS } from './lib/sotmQuestions';
+import SotmReport from './SotmReport';
 
 type Company = 'KJ' | 'SK';
 const BRANCHES: [Company, string][] = [['KJ', 'Kajang'], ['SK', 'Seri Kembangan']];
@@ -43,6 +44,7 @@ export default function HRSotmVote({ onError }: { onError: (message: string) => 
   const [chosen, setChosen] = useState<Record<Company, string[]>>({ KJ: [], SK: [] });
   const [busy, setBusy] = useState(true);
   const [notice, setNotice] = useState('');
+  const [report, setReport] = useState<Company | ''>('');
   const fail = (cause: unknown) => onError(cause instanceof Error ? cause.message : 'Unable to load voting.');
   // A new month starts with the names of the month before, or every clinic assistant.
   const show = (result: Data, keep?: Record<Company, string[]>) => {
@@ -84,7 +86,7 @@ export default function HRSotmVote({ onError }: { onError: (message: string) => 
       return <section key={company} className={`${card} space-y-3`}>
         <h3 className="text-base font-semibold">{name} · {done} of {voters.length} have voted</h3>
         {voters.length > done && <details className="text-sm"><summary className="cursor-pointer text-slate-600">Not voted yet ({voters.length - done})</summary><p className="mt-1 text-slate-500">{voters.filter((item) => !item.voted.includes(company)).map((item) => item.name).join(', ')}</p></details>}
-        {!result ? <p className="text-sm text-slate-500">The chart appears from the third vote, so that nobody’s choice can be worked out.</p> : <><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{data.closed ? 'Final result' : 'So far'} · {result.ballots} ballots</p><Chart rows={result.rows} /><details className="text-sm"><summary className="cursor-pointer text-slate-600">Count by question</summary><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm">
+        {!result ? <p className="text-sm text-slate-500">The chart appears from the third vote, so that nobody’s choice can be worked out.</p> : <><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{data.closed ? 'Final result' : 'So far'} · {result.ballots} ballots</p><Chart rows={result.rows} />{data.closed && result.ballots > 0 && <button type="button" onClick={() => setReport(company)} className="h-11 rounded-xl bg-[#0b587b] px-5 text-sm font-bold text-white">Report (PDF)</button>}{report === company && <SotmReport branch={name} month={data.month} ballots={result.ballots} rows={result.rows} onDone={() => setReport('')} />}<details className="text-sm"><summary className="cursor-pointer text-slate-600">Count by question</summary><div className="mt-2 overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm">
           <thead className="text-xs uppercase text-slate-400"><tr><th className="py-2 pr-3">Staff</th>{SOTM_QUESTIONS.map(([title], index) => <th key={title} title={title} className="px-1.5 text-right">{index === SOTM_QUESTIONS.length - 1 ? 'SOTM' : `Q${index + 1}`}</th>)}<th className="pl-3 text-right">Total</th></tr></thead>
           <tbody className="divide-y divide-slate-100">{result.rows.map((row, at) => <tr key={row.id} className={at === 0 && row.total ? 'bg-amber-50 font-semibold' : ''}><td className="py-2 pr-3">{row.name}</td>{row.counts.map((count, index) => <td key={index} className="px-1.5 text-right tabular-nums">{count}</td>)}<td className="pl-3 text-right font-bold tabular-nums">{row.total}</td></tr>)}</tbody></table>
           <p className="mt-2 text-xs text-slate-500">{SOTM_QUESTIONS.slice(0, -1).map(([title], index) => `Q${index + 1} ${title}`).join(' · ')} · SOTM: overall choice</p></div></details></>}
