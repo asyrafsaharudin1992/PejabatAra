@@ -2,6 +2,7 @@ import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { SubTabs } from './SubTabs';
 import { Download, ImagePlus, MessageCircle, Trash2 } from 'lucide-react';
 import { officeFetch } from './lib/officeApi';
+import HRSotmVote from './HRSotmVote';
 import { downloadBlob } from './lib/downloadBlob';
 import { fileFromDataUrl, SHARE_NOTICE, shareToWhatsApp } from './lib/shareFile';
 import { card } from './AssessmentStaff';
@@ -149,7 +150,7 @@ function CertificateMaker({ people, logo, onError }: { people: Person[] | null; 
 }
 
 export function HRSotm({ onError }: { onError: (message: string) => void }) {
-  const [tab, setTab] = useState<'create' | 'cert' | 'past'>('create');
+  const [tab, setTab] = useState<'create' | 'cert' | 'past' | 'vote'>('create');
   const [people, setPeople] = useState<Person[] | null>(null);
   const [personId, setPersonId] = useState('');
   const [name, setName] = useState('');
@@ -242,11 +243,12 @@ export function HRSotm({ onError }: { onError: (message: string) => void }) {
   };
   const field = 'h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm';
   const label = 'block text-xs font-semibold text-slate-500';
-  const tabs = <SubTabs active={tab} onSelect={(id) => { setTab(id); setNotice(''); }} tabs={[{ id: 'create', label: 'Create poster', short: 'Poster' }, { id: 'cert', label: 'Certificate' }, { id: 'past', label: 'Past SOTM', short: 'Past' }]} />;
+  const tabs = <SubTabs active={tab} onSelect={(id) => { setTab(id); setNotice(''); }} tabs={[{ id: 'create', label: 'Create poster', short: 'Poster' }, { id: 'cert', label: 'Certificate' }, { id: 'past', label: 'Past SOTM', short: 'Past' }, { id: 'vote', label: 'Voting' }]} />;
 
   const pastMonths: string[] = [...new Set<string>((past || []).map((item) => item.month))];
   const pastBranches: string[] = [...new Set<string>((past || []).map((item) => item.branch).filter(Boolean))].sort();
   const pastShown = (past || []).filter((item) => (!filterMonth || item.month === filterMonth) && (!filterBranch || item.branch === filterBranch));
+  if (tab === 'vote') return <div className="space-y-4">{tabs}<HRSotmVote onError={onError} /></div>;
   if (tab === 'cert') return <div className="space-y-4">{tabs}<CertificateMaker people={people} logo={logo} onError={onError} /></div>;
   if (tab === 'past') return <div className="space-y-4">{tabs}
     <section className="rounded-[26px] bg-gradient-to-br from-[#14233b] via-[#1b3150] to-[#0b587b] p-5 text-white sm:p-7">

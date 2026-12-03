@@ -1,4 +1,5 @@
 import { joinYearEarned, resignationEarned } from '../src/lib/annualLeaveProration.js';
+import { saveVote, voteForHr } from './_sotm-vote.js';
 import { validateTaxProfile, taxPayrollPatch } from '../src/lib/hrTaxDetails.js';
 import { randomBytes, scryptSync } from 'node:crypto';
 import { ceoCharts, headcount } from './_ceo-charts.js';
@@ -775,6 +776,13 @@ export async function hrHandler(req: any, res: any) {
     }
     // SOTM (Staff of the Month): the finished posters and each person's face photo, kept in private storage (sotm/ and sotm-faces/). HR only.
     if (action.startsWith('sotm_')) {
+      // Voting: HR only (the directors' read access does not reach it).
+      if (action === 'sotm_vote' || action === 'sotm_vote_save') {
+        if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+        if (req.method === 'GET' && action === 'sotm_vote') return res.status(200).json(await voteForHr(db, text(req.query.month, 7)));
+        if (req.method === 'POST' && action === 'sotm_vote_save') return res.status(200).json(await saveVote(db, body, user.id));
+        throw fail(405, 'Method not allowed.');
+      }
       const jpeg = (value: unknown, max: number, what: string) => {
         const buffer = Buffer.from(String(value || '').replace(/^data:image\/jpeg;base64,/, ''), 'base64');
         if (buffer.length < 1000 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) throw fail(400, `The ${what} must be a JPEG picture.`);

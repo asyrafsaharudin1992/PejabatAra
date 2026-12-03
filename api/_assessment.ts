@@ -7,6 +7,7 @@ import { individualPreviewAdmin } from './_individual-preview.js';
 import { careAction, careWaitingCount, isCooTitle } from './_care.js';
 import { attendanceStaffAction } from './_attendance.js';
 import { announcementsFor, recordRead } from './_announcements.js';
+import { castVote, voteFor } from './_sotm-vote.js';
 import { fluFormFor, fluFormSave, fluFormVaccine, fluFormWaiting } from './_staff-forms.js';
 import { pdfFormStaffAction, pdfFormWaiting } from './_pdf-forms.js';
 import { closeIfFinished, LEAVER_ACTIONS, leaverOf } from './_leaver.js';
@@ -816,6 +817,8 @@ async function staffAction(req: any, res: any, action: string, body: any) {
   if (req.method === 'GET' && action === 'flu_form') return res.status(200).json(await fluFormFor(db, staff.id));
   if (req.method === 'POST' && action === 'flu_form_vaccine') return res.status(200).json(await fluFormVaccine(db, staff.id, body));
   if (req.method === 'POST' && action === 'flu_form_save') return res.status(200).json(await fluFormSave(db, staff.id, body));
+  if (req.method === 'GET' && action === 'sotm_vote') return res.status(200).json(await voteFor(db, staff.id));
+  if (req.method === 'POST' && action === 'sotm_vote_cast') return res.status(200).json(await castVote(db, staff.id, body));
   if (req.method === 'GET' && action === 'announcements') return res.status(200).json(await announcementsFor(db, staff.id));
   if (req.method === 'POST' && action === 'announcement_read') {
     const { listed } = await announcementsFor(db, staff.id);
