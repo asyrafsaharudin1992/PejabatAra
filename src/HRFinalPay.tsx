@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Download, Eye, Lock } from 'lucide-react';
 import { officeFetch } from './lib/officeApi';
 import { downloadBlob } from './lib/downloadBlob';
+import { payrollSummaryPdf, type SummaryRow } from './lib/payrollSummaryPdf';
 import { MaybankPreview } from './HRIncentiveFinance';
 import type { PayInputs } from './lib/payrollRun';
 
@@ -12,11 +13,11 @@ type BankFile = { company: string; file: string; csv: string; count: number; tot
 type Props = {
   key?: string;
   year: number; month: number; monthName: string; person: { id: string; fullName: string; company: string; earlierLocked?: boolean };
-  defaultValueDate: string; locked: boolean; publishedAt?: string; ready: boolean; saved: boolean; inputs: PayInputs;
+  report: SummaryRow; defaultValueDate: string; locked: boolean; publishedAt?: string; ready: boolean; saved: boolean; inputs: PayInputs;
   onDone: (message: string) => Promise<void>; onError: (message: string) => void;
 };
 
-export function FinalPay({ year, month, monthName, person, defaultValueDate, locked, publishedAt, ready, saved, inputs, onDone, onError }: Props) {
+export function FinalPay({ year, month, monthName, person, report, defaultValueDate, locked, publishedAt, ready, saved, inputs, onDone, onError }: Props) {
   const [valueDate, setValueDate] = useState(defaultValueDate);
   const [busy, setBusy] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
@@ -39,6 +40,13 @@ export function FinalPay({ year, month, monthName, person, defaultValueDate, loc
   const publish = () => {
     if (!window.confirm(`Publish the ${monthName} ${year} final payslip to ${person.fullName}? Do this after the payment is made. ${person.fullName} can then see it.`)) return;
     void post('payroll_publish', { year, month, employeeId: person.id }, `The final payslip is now published to ${person.fullName}.`);
+  };
+  // This person's salary for the month, for checking and for Finance, in the Payroll Summary layout.
+  const salaryReport = async () => {
+    setBusy(true);
+    try { downloadBlob([await payrollSummaryPdf([report], year, month)], `Final pay ${monthName} ${year} ${report.code}${locked ? '' : ' DRAFT'}.pdf`, 'application/pdf'); }
+    catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to make the report.'); }
+    setBusy(false);
   };
   const bank = async (show: boolean) => {
     setBusy(true);
@@ -63,6 +71,9 @@ export function FinalPay({ year, month, monthName, person, defaultValueDate, loc
       <button type="button" disabled={busy || !valueDate} onClick={() => void bank(true)} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40"><Eye className="h-4 w-4" />Preview Maybank</button>
       {!unlocking && <button type="button" disabled={busy} onClick={() => setUnlocking(true)} className="ml-auto h-10 rounded-xl border border-rose-200 bg-white px-4 text-sm font-bold text-rose-700">Unlock final pay</button>}
     </div>}
+    <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-slate-700">Salary report{locked ? '' : ' (draft)'}:</span>
+      <button type="button" disabled={busy || !ready || !saved} onClick={() => void salaryReport()} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40"><Download className="h-4 w-4" />PDF</button>
+      {(!ready || !saved) && <span className="text-xs text-slate-500">Press Show amounts, and Update if you changed anything.</span>}</div>
     {locked && (publishedAt ? <p className="text-sm font-semibold text-emerald-700">Payslip published on {new Date(publishedAt).toLocaleDateString('en-GB', { timeZone: 'Asia/Kuala_Lumpur' })}. The staff member can see it.</p>
       : <div className="flex flex-wrap items-center gap-3"><button type="button" disabled={busy} onClick={publish} className="h-10 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white disabled:opacity-40">Publish payslip</button><span className="text-sm text-slate-600">Not published: the staff member does not see this payslip yet.</span></div>)}
     {locked && unlocking && <div className="space-y-2">
