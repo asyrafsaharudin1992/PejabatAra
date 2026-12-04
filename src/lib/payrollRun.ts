@@ -170,6 +170,8 @@ export function leftInPeriod(resignDate: string | null | undefined, year: number
   return Boolean(resignDate && resignDate >= period.from && resignDate <= period.to);
 }
 export const isFinalPay = (result: unknown) => Boolean((result as { finalPay?: unknown } | null | undefined)?.finalPay);
+// A locked final pay stays hidden from the staff member until HR publishes it (after Finance has paid). Monthly payslips are not held.
+export const payslipHeld = (result: unknown) => { const final = (result as { finalPay?: { publishedAt?: string } } | null | undefined)?.finalPay; return Boolean(final && !final.publishedAt); };
 // Three days after the last day of work: the Maybank value date offered for a final pay.
 export const finalPayValueDate = (resignDate: string) => new Date(Date.parse(`${resignDate}T00:00:00Z`) + 3 * 86400000).toISOString().slice(0, 10);
 

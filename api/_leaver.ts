@@ -1,6 +1,6 @@
 import { pdfFormWaiting } from './_pdf-forms.js';
 import { hiddenPayslips, monthKey } from './_payslip-hidden.js';
-import { payPeriod } from '../src/lib/payrollRun.js';
+import { payPeriod, payslipHeld } from '../src/lib/payrollRun.js';
 
 // Staff who have left. After the last working day the sign-in stays open for what they still need (their forms and payslips); every other part is closed.
 // The sign-in is switched off by itself once their forms are filled and the last payslip has been out for 14 days.
@@ -37,11 +37,11 @@ export async function closeIfFinished(db: any, assessmentStaffId: string, person
   const { year, month } = lastPayMonth(person.resign_date);
   const [forms, slip, waiting] = await Promise.all([
     db.from('hr_pdf_form_cases').select('id').eq('employee_id', person.id).eq('status', 'completed').limit(1),
-    db.from('hr_payslips').select('locked_at').eq('employee_id', person.id).eq('year', year).eq('month', month).eq('status', 'locked').maybeSingle(),
+    db.from('hr_payslips').select('locked_at,finalPay:result->finalPay').eq('employee_id', person.id).eq('year', year).eq('month', month).eq('status', 'locked').maybeSingle(),
     pdfFormWaiting(db, assessmentStaffId),
   ]);
   if (forms.error || slip.error || !canClose({ formsCompleted: (forms.data || []).length, formsWaiting: waiting, // a final payslip still held back from staff keeps the sign-in open
-    payslipLockedAt: (await hiddenPayslips(db)).has(monthKey(year, month)) ? null : slip.data?.locked_at || null })) return false;
+    payslipLockedAt: (await hiddenPayslips(db)).has(monthKey(year, month)) || payslipHeld(slip.data) ? null : (slip.data as any)?.finalPay?.publishedAt || slip.data?.locked_at || null })) return false;
   const { error } = await db.from('assessment_staff').update({ active: false, updated_at: new Date().toISOString() }).eq('id', assessmentStaffId);
   if (error) return false;
   await db.from('assessment_sessions').delete().eq('staff_id', assessmentStaffId);

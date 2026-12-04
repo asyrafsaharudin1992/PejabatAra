@@ -1,6 +1,7 @@
 import { appraisalCounts, appraisalStaffAction } from './_appraisal.js';
 import { joinYearEarned, resignationEarned } from '../src/lib/annualLeaveProration.js';
 import { hiddenPayslips, monthKey } from './_payslip-hidden.js';
+import { payslipHeld } from '../src/lib/payrollRun.js';
 import { PAYSLIP_STAFF, payslipSheet } from './_payslip-sheet.js';
 import { calendarAccessFor } from './_leave-calendar-access.js';
 import { individualPreviewAdmin } from './_individual-preview.js';
@@ -716,11 +717,11 @@ async function staffAction(req: any, res: any, action: string, body: any) {
     if (meError) throw meError;
     if (!me) throw fail(403, 'Your sign-in is not linked to your staff record yet. Ask HR.');
     if (action === 'my_payslips') {
-      const { data, error } = await db.from('hr_payslips').select('year,month').eq('employee_id', me.id).eq('status', 'locked').order('year', { ascending: false }).order('month', { ascending: false }).limit(60);
+      const { data, error } = await db.from('hr_payslips').select('year,month,finalPay:result->finalPay').eq('employee_id', me.id).eq('status', 'locked').order('year', { ascending: false }).order('month', { ascending: false }).limit(60);
       if (error) { if (error.code === '42P01') return res.status(200).json({ payslips: [] }); throw error; }
       const hidden = await hiddenPayslips(db);
       const { data: incentive } = await db.from('hr_incentive_pay').select('claim_month,amount,paid_on,procedures').eq('employee_id', me.id).order('claim_month', { ascending: false }).limit(36);
-      return res.status(200).json({ payslips: (data || []).filter((row: any) => !hidden.has(monthKey(row.year, row.month))).map((row: any) => ({ year: row.year, month: row.month })), incentives: (incentive || []).map((row: any) => ({ claimMonth: row.claim_month, amount: Number(row.amount), paidOn: row.paid_on, procedures: Number(row.procedures || 0) })) });
+      return res.status(200).json({ payslips: (data || []).filter((row: any) => !hidden.has(monthKey(row.year, row.month)) && !payslipHeld(row)).map((row: any) => ({ year: row.year, month: row.month })), incentives: (incentive || []).map((row: any) => ({ claimMonth: row.claim_month, amount: Number(row.amount), paidOn: row.paid_on, procedures: Number(row.procedures || 0) })) });
     }
     if (req.method !== 'POST') throw fail(405, 'Method not allowed.');
     const password = String(body.password || '');
@@ -730,7 +731,7 @@ async function staffAction(req: any, res: any, action: string, body: any) {
     if ((await hiddenPayslips(db)).has(monthKey(year, month))) throw fail(404, 'That payslip is not available.');
     const { data, error } = await db.from('hr_payslips').select('year,month,result,inputs,locked_at').eq('employee_id', me.id).eq('status', 'locked').eq('year', year).eq('month', month).maybeSingle();
     if (error) throw error;
-    if (!data) throw fail(404, 'That payslip is not available.');
+    if (!data || payslipHeld(data.result)) throw fail(404, 'That payslip is not available.');
     // The same payslip HR previews. January to October 2026 (paid in Infotech) print the lines Infotech printed, kept on the slip.
     return res.status(200).json({ payslip: await payslipSheet(db, me.id, data, me) });
   }

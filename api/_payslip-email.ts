@@ -1,3 +1,4 @@
+import { payslipHeld } from '../src/lib/payrollRun.js';
 import { randomBytes } from 'node:crypto';
 import PDFDocument from 'pdfkit';
 
@@ -53,14 +54,14 @@ export async function payslipEmailAction(req: any, res: any, db: any, user: any,
   // A test goes to whoever is signed in (HR's address if that account has none), never to the staff member.
   const tester = validEmail(user?.email) ? { email: String(user.email).trim(), name: 'Payslip test' } : PAYSLIP_SENDER;
   if (req.method === 'GET' && action === 'payslip_email_status') {
-    const { data: slips, error } = await db.from('hr_payslips').select('employee_id').eq('year', year).eq('month', month).eq('status', 'locked').limit(1000);
+    const { data: slips, error } = await db.from('hr_payslips').select('employee_id,finalPay:result->finalPay').eq('year', year).eq('month', month).eq('status', 'locked').limit(1000);
     if (error) throw error;
     const ids = (slips || []).map((row: any) => row.employee_id);
     const { data: people, error: peopleError } = ids.length ? await db.from('hr_employees').select('id,email,ic_no,passport_no').in('id', ids) : { data: [] as any[], error: null };
     if (peopleError) throw peopleError;
     const { sent } = await sentList(db, branchId);
     return res.status(200).json({ configured: !!key, hidden: hidden.has(period), sender: PAYSLIP_SENDER.email, testTo: tester.email, sent: sent[period] || {},
-      people: Object.fromEntries((people || []).map((person: any) => [person.id, { email: validEmail(person.email) ? String(person.email).trim() : '', problem: !validEmail(person.email) ? 'No email address in the profile' : !payslipPassword(person) ? 'No IC or passport number in the profile' : '' }])) });
+      people: Object.fromEntries((people || []).map((person: any) => [person.id, { email: validEmail(person.email) ? String(person.email).trim() : '', problem: (slips || []).some((slip: any) => slip.employee_id === person.id && payslipHeld(slip)) ? 'Final pay not published yet' : !validEmail(person.email) ? 'No email address in the profile' : !payslipPassword(person) ? 'No IC or passport number in the profile' : '' }])) });
   }
   if (req.method !== 'POST' || action !== 'payslip_email_send') throw fail(405, 'Method not allowed.');
   if (!key) throw fail(400, 'Email is not set up yet: add BREVO_API_KEY to the server settings, then deploy again.');
@@ -70,11 +71,12 @@ export async function payslipEmailAction(req: any, res: any, db: any, user: any,
   const images = (Array.isArray(body.images) ? body.images : []).slice(0, 2).map((item: unknown) => typeof item === 'string' && item.length < 2_000_000 ? Buffer.from(item.replace(/^data:image\/jpeg;base64,/, ''), 'base64') : Buffer.alloc(0));
   if (!images.length || images.some((image: Buffer) => image.length < 1000 || image[0] !== 0xff || image[1] !== 0xd8)) throw fail(400, 'The payslip picture did not arrive. Try again.');
   const [{ data: slip, error }, { data: person, error: personError }] = await Promise.all([
-    db.from('hr_payslips').select('status,recalculated:result->recalculated->net').eq('employee_id', id).eq('year', year).eq('month', month).maybeSingle(),
+    db.from('hr_payslips').select('status,recalculated:result->recalculated->net,finalPay:result->finalPay').eq('employee_id', id).eq('year', year).eq('month', month).maybeSingle(),
     db.from('hr_employees').select('full_name,employee_code,email,ic_no,passport_no').eq('id', id).maybeSingle(),
   ]);
   if (error || personError) throw error || personError;
   if (!person || slip?.status !== 'locked') throw fail(400, 'Only a locked payslip can be emailed.');
+  if (!test && payslipHeld(slip)) throw fail(400, 'Publish this final pay first (Salary adjustment).');
   // A month with a payslip 2 must carry both pages (an old page still open in the browser would send only the first).
   const two = slip.recalculated !== null && slip.recalculated !== undefined;
   if (images.length !== (two ? 2 : 1)) throw fail(400, 'Refresh the page, then send again.');

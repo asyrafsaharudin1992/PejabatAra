@@ -12,7 +12,7 @@ import { codesOf, INCENTIVE_CODES, INCENTIVE_GROUPS } from '../src/lib/incentive
 import { hrCalendarAction } from './_hr-calendar.js';
 import { newCode } from '../src/lib/shiftCodes.js';
 import { payslipLeave, unpaidByDate } from './_leave-summary.js';
-import { ADJUSTMENT_TYPES, calculatePayslip, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay } from '../src/lib/payrollRun.js';
+import { ADJUSTMENT_TYPES, calculatePayslip, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay, payslipHeld } from '../src/lib/payrollRun.js';
 import { epcbFile, epfFormA, socsoFile } from '../src/lib/payrollFiles.js';
 import { fluFormHr, fluFormOpen } from './_staff-forms.js';
 import { pdfFormHrAction } from './_pdf-forms.js';
@@ -2347,6 +2347,22 @@ export async function hrHandler(req: any, res: any) {
       if (error) throw error;
       await db.from('hr_audit').insert(slips.map((row: any) => ({ employee_id: row.employee_id, action: 'update', changes: { payroll_unlocked: `${MONTHS[month - 1].toUpperCase()} ${year}${only ? ' (final pay)' : ''}`, reason, by: text((user as any)?.email, 120) }, changed_by: user.id })));
       return res.status(200).json({ unlocked: slips.length });
+    }
+
+    // A locked final pay is shown to the staff member only after HR publishes it. Unlocking it hides it again (locking writes a new result).
+    if (req.method === 'POST' && action === 'payroll_publish') {
+      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+      const year = Math.round(Number(body.year)), month = Math.round(Number(body.month)), id = text(body.employeeId, 60);
+      if (!(year >= 2026 && year <= 2100) || !(month >= 1 && month <= 12) || !/^[0-9a-f-]{36}$/i.test(id)) throw fail(400, 'Choose a staff member and a month.');
+      const { data: slip, error: readError } = await db.from('hr_payslips').select('result').eq('employee_id', id).eq('year', year).eq('month', month).eq('status', 'locked').maybeSingle();
+      if (readError) throw readError;
+      if (!slip || !isFinalPay(slip.result)) throw fail(400, 'Lock the final pay first.');
+      if (!payslipHeld(slip.result)) throw fail(409, 'This payslip is already published.');
+      const at = new Date().toISOString();
+      const { error } = await db.from('hr_payslips').update({ result: { ...slip.result, finalPay: { ...slip.result.finalPay, publishedAt: at } }, updated_at: at }).eq('employee_id', id).eq('year', year).eq('month', month).eq('status', 'locked');
+      if (error) throw error;
+      await db.from('hr_audit').insert({ employee_id: id, action: 'update', changes: { payslip_published: `${MONTHS[month - 1].toUpperCase()} ${year} (final pay)`, by: text((user as any)?.email, 120) }, changed_by: user.id });
+      return res.status(200).json({ published: at });
     }
 
     // Past payslips for HR (and Finance): everyone paid in a payroll month, and one person's payslip in the same shape as the staff member sees it.
