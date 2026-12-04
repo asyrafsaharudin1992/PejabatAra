@@ -128,7 +128,6 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
       <button type="button" aria-pressed={leaversOnly} onClick={() => { const next = !leaversOnly; setLeaversOnly(next); if (next && leavers.length && !leavers.some((item) => item.id === id)) choose(leavers[0]); }} className={`h-10 rounded-xl border px-3 text-sm font-semibold ${leaversOnly ? 'border-rose-600 bg-rose-600 text-white' : 'border-slate-200 bg-white text-rose-700'}`}>Resigned this period ({leavers.length})</button>
     </div>
     {leaversOnly && staff && !leavers.length && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Nobody's last day falls in this pay period. Set the last day on the staff profile, or choose another month.</p>}
-    {note && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{note}</p>}
     {!staff ? <p className="text-sm text-slate-500">Loading…</p> : !person || !out || !earned ? <p className="text-sm text-slate-500">No staff found for this month.</p> : <>
       {leftInPeriod(person.resignDate, year, month) && <p className="rounded-xl bg-rose-50 p-3 text-center text-sm font-semibold text-rose-700">Resigned staff. Last day: {dmy(person.resignDate as string)}</p>}
       <div className="rounded-2xl bg-[#f4fafd] p-4">
@@ -220,6 +219,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
         {!locked && <button type="button" disabled={!dirty || busy} onClick={() => { setInputs({ ...NO_INPUTS, ...(person.payslip?.inputs || {}) }); setNote(''); }} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-600 disabled:opacity-40">Cancel</button>}
         {!locked && <button type="button" disabled={(!dirty && Boolean(person.payslip)) || busy || !show} onClick={() => void update()} title={!show ? 'Press Show amounts first' : !dirty && person.payslip ? 'Saved already: there is no change to save' : ''} className="h-10 rounded-xl bg-[#0b587b] px-5 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Update'}</button>}
       </div>
+      {note && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-right text-sm text-emerald-800">{note}</p>}
       {leftInPeriod(person.resignDate, year, month) && (!locked || isFinalPay(person.payslip?.result)) && <FinalPay key={`${person.id}-${month}`} year={year} month={month} monthName={MONTHS[month - 1]} person={person} defaultValueDate={finalPayValueDate(person.resignDate as string)} locked={locked} ready={show && !dirty && !busy && !comparison} saved={Boolean(person.payslip)} inputs={inputs} onDone={async (message) => { await load(person.id); setNote(message); }} onError={onError} />}
     </>}
   </section>;
