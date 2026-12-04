@@ -10,7 +10,7 @@ import { PrintMenu } from './PrintMenu';
 import { printPdfBlob } from './lib/savePdf';
 import { payrollSummaryPdf } from './lib/payrollSummaryPdf';
 import { pdfPageImages } from './lib/pdfPages';
-import { calculatePayslip, NO_INPUTS, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
+import { adjustmentTotals, calculatePayslip, NO_INPUTS, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
 
 // Reports > Payroll Summary: the month's pay for everyone in Infotech's layout (Monthly Payroll Summary Detailed), one page for each company, shown on the page.
 // Choose a payroll period or a month at the top; Print and Download (PDF or CSV) are beside it. The amounts stay hidden until Show amounts is pressed.
@@ -49,7 +49,7 @@ export function HRPayrollSummaryReport({ onError }: { onError: (message: string)
   const name = `Payroll Summary ${MONTHS[month - 1] || ''} ${year}`;
   const csv = () => {
     const head = ['Code', 'Name', 'Company', 'Basic', 'OT', 'Rest/PH', 'Allowances', 'Gross', 'KWSP employee', 'KWSP employer', 'PERKESO employee', 'PERKESO employer', 'EIS employee', 'EIS employer', 'SKBBK', 'HRDF', 'PCB', 'Total deductions', 'Net'];
-    const lines = rows.map(({ member, out }) => [member.employeeCode, member.fullName, member.company, out.basic, out.ot, out.restPh, out.allowances.reduce((sum, item) => sum + item.amount, 0), out.gross, out.kwspEmployee, out.kwspEmployer, out.socsoEmployee, out.socsoEmployer, out.eisEmployee, out.eisEmployer, out.skbbk, out.hrdf, out.pcb, out.deductions, out.net]);
+    const lines = rows.map(({ member, inputs, out }) => [member.employeeCode, member.fullName, member.company, out.basic, out.ot, out.restPh, Math.round((out.allowances.reduce((sum, item) => sum + item.amount, 0) + (inputs.otherAllowance || 0) + adjustmentTotals(inputs.adjustments).add) * 100) / 100, out.gross, out.kwspEmployee, out.kwspEmployer, out.socsoEmployee, out.socsoEmployer, out.eisEmployee, out.eisEmployer, out.skbbk, out.hrdf, out.pcb, out.deductions, out.net]);
     downloadBlob([[head, ...lines].map((line) => line.map(csvCell).join(',')).join('\r\n')], `PayrollSummary_${year}-${String(month).padStart(2, '0')}.csv`, 'text/csv');
   };
   return <div className="space-y-5">

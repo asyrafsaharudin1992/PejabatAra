@@ -18,7 +18,7 @@ import { HRPayrollCompare } from './HRPayrollCompare';
 import { HRPayslips } from './HRPayslips';
 import { MaybankPreview } from './HRIncentiveFinance';
 import { previewStatutory, type FilePreview } from './lib/payrollFilePreview';
-import { calculatePayslip, NO_INPUTS, payPeriod, type PayInputs, type PayStaff, type PayYtd, isFinalPay } from './lib/payrollRun';
+import { adjustmentTotals, calculatePayslip, NO_INPUTS, payPeriod, type PayInputs, type PayStaff, type PayYtd, isFinalPay } from './lib/payrollRun';
 
 // Payroll room, built a piece at a time: it replaces Infotech's Info-Pay from the November 2026 pay run.
 // Nothing here changes any pay record yet; the list shows what is in place and what is still to come.
@@ -144,7 +144,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
   const summary = () => {
     const head = ['Code', 'Name', 'Company', 'Basic', 'OT', 'Rest/PH', 'Allowances', 'Gross', 'KWSP employee', 'KWSP employer', 'PERKESO employee', 'PERKESO employer', 'EIS employee', 'EIS employer', 'SKBBK', 'HRDF', 'PCB', 'Total deductions', 'Net'];
     const cell = (value: string | number) => { const raw = typeof value === 'string' && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value); return /[",\n']/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw; };
-    const lines = rows.filter(({ member }) => member.payslip || member.company).map(({ member, out }) => [member.employeeCode, member.fullName, member.company, out.basic, out.ot, out.restPh, out.allowances.reduce((sum, item) => sum + item.amount, 0), out.gross, out.kwspEmployee, out.kwspEmployer, out.socsoEmployee, out.socsoEmployer, out.eisEmployee, out.eisEmployer, out.skbbk, out.hrdf, out.pcb, out.deductions, out.net]);
+    const lines = rows.filter(({ member }) => member.payslip || member.company).map(({ member, out }) => [member.employeeCode, member.fullName, member.company, out.basic, out.ot, out.restPh, Math.round((out.allowances.reduce((sum, item) => sum + item.amount, 0) + ((inputs[member.id] || NO_INPUTS).otherAllowance || 0) + adjustmentTotals((inputs[member.id] || NO_INPUTS).adjustments).add) * 100) / 100, out.gross, out.kwspEmployee, out.kwspEmployer, out.socsoEmployee, out.socsoEmployer, out.eisEmployee, out.eisEmployer, out.skbbk, out.hrdf, out.pcb, out.deductions, out.net]);
     downloadBlob([[head, ...lines].map((row) => row.map(cell).join(',')).join('\r\n')], `PayrollSummary_${year}-${String(month).padStart(2, '0')}.csv`, 'text/csv');
   };
   const cell = (value: number) => show ? fmt(value) : '••••';
