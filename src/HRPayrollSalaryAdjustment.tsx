@@ -47,6 +47,8 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
   };
   useEffect(() => { void load(); }, [month]);
   const leavers = (staff || []).filter((person) => leftInPeriod(person.resignDate, year, month));
+  // A leaver is done once their payslip for the month is locked (as final pay, or with the month).
+  const waiting = leavers.filter((person) => person.payslip?.status !== 'locked').length;
   const list = useMemo(() => (staff || []).filter((person) => (!leaversOnly || leftInPeriod(person.resignDate, year, month)) && (!search || `${person.fullName} ${person.employeeCode}`.toLowerCase().includes(search.toLowerCase()))), [staff, search, leaversOnly, month]);
   const person = (staff || []).find((item) => item.id === id) || null;
   const choose = (next: Person | undefined) => { if (!next) return; setId(next.id); setInputs({ ...NO_INPUTS, ...(next.payslip?.inputs || {}) }); setNote(''); };
@@ -124,8 +126,8 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
       <button type="button" aria-label="Previous" onClick={() => step(-1)} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-[#0b587b]"><ChevronLeft className="h-4 w-4" /></button>
       <button type="button" aria-label="Next" onClick={() => step(1)} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-[#0b587b]"><ChevronRight className="h-4 w-4" /></button>
       <input aria-label="Search staff" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or code" className={`${field} h-10 w-48`} />
-      <select aria-label="Staff" value={id} onChange={(event) => choose((staff || []).find((item) => item.id === event.target.value))} className={`${field} h-10 min-w-[260px] flex-1`}>{list.map((item) => <option key={item.id} value={item.id}>{payFlagOf(item.payslip?.result) ? '⚑ ' : ''}{item.employeeCode} · {item.fullName}</option>)}</select>
-      <button type="button" aria-pressed={leaversOnly} onClick={() => { const next = !leaversOnly; setLeaversOnly(next); if (next && leavers.length && !leavers.some((item) => item.id === id)) choose(leavers[0]); }} className={`h-10 rounded-xl border px-3 text-sm font-semibold ${leaversOnly ? 'border-rose-600 bg-rose-600 text-white' : 'border-slate-200 bg-white text-rose-700'}`}>Resigned this period ({leavers.length})</button>
+      <select aria-label="Staff" value={id} onChange={(event) => choose((staff || []).find((item) => item.id === event.target.value))} className={`${field} h-10 min-w-[260px] flex-1`}>{list.map((item) => <option key={item.id} value={item.id}>{leftInPeriod(item.resignDate, year, month) && item.payslip?.status === 'locked' ? '✓ ' : ''}{payFlagOf(item.payslip?.result) ? '⚑ ' : ''}{item.employeeCode} · {item.fullName}</option>)}</select>
+      <button type="button" aria-pressed={leaversOnly} onClick={() => { const next = !leaversOnly; setLeaversOnly(next); if (next && leavers.length && !leavers.some((item) => item.id === id)) choose(leavers[0]); }} className={`h-10 rounded-xl border px-3 text-sm font-semibold ${leaversOnly ? 'border-rose-600 bg-rose-600 text-white' : 'border-slate-200 bg-white text-rose-700'}`}>Resigned this period ({leavers.length}){leavers.length > 0 && ` · ${waiting ? `${waiting} not locked` : 'all locked'}`}</button>
     </div>
     {leaversOnly && staff && !leavers.length && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Nobody's last day falls in this pay period. Set the last day on the staff profile, or choose another month.</p>}
     {!staff ? <p className="text-sm text-slate-500">Loading…</p> : !person || !out || !earned ? <p className="text-sm text-slate-500">No staff found for this month.</p> : <>
