@@ -145,7 +145,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Box title="Additions / Deductions">
-          <p className="mb-2 text-xs text-slate-500">Use + to add to the pay and − to take off (back pay, bonus, advance, director fee, incentive).</p>
+          <p className="mb-2 text-xs text-slate-500">Use + to add to the pay and − to take off (back pay, bonus, advance, director fee, incentive). Back pay is contributed (KWSP, PERKESO, EIS) like salary; use Net correction for a nett difference whose contributions were already filed.</p>
           {!lines.length && <p className="py-2 text-sm text-slate-400">No information found</p>}
           {lines.map((item, index) => <div key={index} className="mb-2 flex flex-wrap items-center gap-2">
             <select aria-label="Type" disabled={ro} value={item.type} onChange={(event) => editLines(lines.map((row, at) => at === index ? { ...row, type: event.target.value } : row))} className={field}>{ADJUSTMENT_TYPES.map((name) => <option key={name}>{name}</option>)}</select>

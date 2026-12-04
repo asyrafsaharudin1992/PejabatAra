@@ -119,7 +119,7 @@ export function PayrollGuide() {
     </Section>
 
     <Section title="4. KWSP (EPF)">
-      <p><b>Wage:</b> basic after unpaid leave + Rest/PH + shift pay + allowances flagged for KWSP. OT and other allowances do not count.</p>
+      <p><b>Wage:</b> basic after unpaid leave + Rest/PH + shift pay + allowances flagged for KWSP. OT and other allowances do not count. Back pay added in Salary adjustment counts for KWSP, PERKESO, EIS and SKBBK; Net correction does not.</p>
       <p><b>Working out:</b> the wage is put in a band (RM20 wide up to RM5,000, RM100 wide above), the rate is applied to the <b>top of the band</b>, and the result goes up to the next ringgit. Employee: 11% (HR can set another rate for a person). Employer: <b>13%</b> up to RM5,000, <b>12%</b> above.</p>
       <p>Example: wage RM1,978.63 is in the band to RM1,980; 11% of 1,980 = 217.80, up to <b>RM218</b>; 13% = 257.40, up to <b>RM258</b>.</p>
     </Section>

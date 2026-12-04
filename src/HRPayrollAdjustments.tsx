@@ -6,7 +6,8 @@ import { card } from './AssessmentStaff';
 
 // Payroll > Adjustments: the extra lines for one person in a month, like Infotech's Salary Adjustment (Advance, Director Fee, Incentive, Bonus, Back pay).
 // A positive amount is added to the pay, a negative one is taken off. They are saved on the person's draft for the month, so Pay run, the payslip and the
-// totals follow them. Like "other allowance" they count in the gross and the PCB, and not in KWSP or PERKESO. A locked month cannot be changed here.
+// totals follow them. Like "other allowance" they count in the gross and the PCB, and not in KWSP or PERKESO,
+// except Back pay, which is contributed like salary. A locked month cannot be changed here.
 type Person = { id: string; fullName: string; employeeCode: string; company: string; payslip?: { status: string; inputs?: PayInputs } | null };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const API = '/api/status?resource=hr';
@@ -103,7 +104,7 @@ export function HRPayrollAdjustments({ onError }: { onError: (message: string) =
   };
   return <section className={`${card} space-y-4`}>
     <div className="flex flex-wrap items-end gap-3">
-      <div className="min-w-[220px] flex-1"><h2 className="text-lg font-semibold">Adjustments</h2><p className="text-sm text-slate-500">Extra lines for one person in a month: advance, director fee, incentive, bonus or back pay. Use + to add to the pay and - to take off. They appear on the payslip and in Pay run.</p></div>
+      <div className="min-w-[220px] flex-1"><h2 className="text-lg font-semibold">Adjustments</h2><p className="text-sm text-slate-500">Extra lines for one person in a month: advance, director fee, incentive, bonus or back pay. Use + to add to the pay and - to take off. They appear on the payslip and in Pay run. Back pay is contributed (KWSP, PERKESO, EIS) like salary; use Net correction for a nett difference whose contributions were already filed.</p></div>
       <label className="text-xs font-bold text-slate-600">Month<select aria-label="Month" value={month} onChange={(event) => setMonth(Number(event.target.value))} className={`${field} mt-1 block h-10`}>{MONTHS.map((name, index) => index + 1 >= 11 || index + 1 === month ? <option key={name} value={index + 1}>{name} {year}</option> : null)}</select></label>
       <button type="button" disabled={busy === 'sync' || !staff?.length} onClick={() => void sync()} title="Puts the incentives marked as paid for last month's claims into this month's pay" className="h-10 rounded-xl bg-[#0b587b] px-4 text-sm font-bold text-white disabled:opacity-50">{busy === 'sync' ? 'Syncing…' : 'Sync with incentives'}</button>
       <button type="button" onClick={() => setViewing(!viewing)} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b]">{viewing ? 'Hide incentives' : 'View incentives'}</button>

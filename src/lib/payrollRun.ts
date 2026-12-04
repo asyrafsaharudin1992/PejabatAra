@@ -24,10 +24,13 @@ export type PayYtd = { wages: number; kwspRelief: number; pcbPaid: number; zakat
 export type PayInputs = { ot: number; restPh: number; shiftAllowance: number; unpaidLeave: number; otherAllowance: number; otherDeduction: number; ot10?: number; ot15?: number; ot20?: number; ot30?: number; restDays?: number; phDays?: number; unpaidDays?: number; annualLeaveDeduction?: number; adjustments?: Adjustment[] };
 // A line HR adds for one person in a month (Payroll > Adjustments): a positive amount is added to the pay, a negative one is taken off.
 // Like "other allowance" it counts in the gross and the PCB, and not in KWSP or PERKESO. An incentive is the exception: it is paid and in the gross,
+// Back pay is the other exception, as in Infotech: it is a wage, so KWSP, PERKESO, EIS and SKBBK count it too (HRDF does not). "Net correction" is for
+// putting right a difference in nett pay whose contributions were already filed with the month it belongs to: no contributions.
 // but is not taxed (as in Infotech, whose year-to-date wages leave it out).
 export type Adjustment = { type: string; amount: number; note: string; source?: 'incentive' | 'finalpay-incentive'; claimMonth?: string };
-export const ADJUSTMENT_TYPES = ['Advance', 'Director fee', 'Incentive', 'Bonus', 'Back pay', 'Other'];
+export const ADJUSTMENT_TYPES = ['Advance', 'Director fee', 'Incentive', 'Bonus', 'Back pay', 'Net correction', 'Other'];
 export const adjustmentTotals = (list?: Adjustment[]) => ({ add: money((list || []).reduce((sum, item) => sum + (item.amount > 0 ? item.amount : 0), 0)), less: money((list || []).reduce((sum, item) => sum + (item.amount < 0 ? -item.amount : 0), 0)) });
+export const backPay = (list?: Adjustment[]) => money((list || []).reduce((sum, item) => sum + (item.amount > 0 && item.type === 'Back pay' ? item.amount : 0), 0));
 export const incentivePay = (list?: Adjustment[]) => money((list || []).reduce((sum, item) => sum + (item.amount > 0 && (item.type === 'Incentive' || item.source === 'incentive') ? item.amount : 0), 0));
 // A saved payslip's gross for tax (yearly figures): without the incentive. On a slip brought over from Infotech it is the "Incentives" line (or the care coordinator allowance, which is an incentive) counted in its gross.
 export function taxableGross(result: { gross?: number; nonTaxable?: number; source?: string; allowances?: { name?: string; amount?: number }[] } | null | undefined) {
@@ -130,11 +133,12 @@ export function calculatePayslip(staff: PayStaff, given: PayInputs, ytd: PayYtd,
   const otAmount = money(inputs.ot + work.ot);
   const restPh = money(inputs.restPh + work.restPh);
   const gross = money(basic + allowanceTotal + otAmount + restPh + inputs.shiftAllowance + inputs.otherAllowance);
-  // KWSP counts salary, rest-day and shift pay and any allowance flagged for it; OT and other allowances do not count.
+  // KWSP counts salary, back pay, rest-day and shift pay and any allowance flagged for it; OT and other allowances do not count.
   const leaveCut = inputs.annualLeaveDeduction || 0;
-  const kwspWage = Math.max(0, basic - leaveCut) + restPh + inputs.shiftAllowance + allowances.filter((item) => item.type?.kwsp).reduce((sum, item) => sum + item.amount, 0);
-  // PERKESO, EIS and SKBBK count everything except the allowances that are not flagged for them.
-  const socsoWage = gross - leaveCut - allowances.filter((item) => !(item.type?.perkeso)).reduce((sum, item) => sum + item.amount, 0) - inputs.otherAllowance;
+  const wageBack = backPay(given.adjustments);
+  const kwspWage = Math.max(0, basic - leaveCut) + wageBack + restPh + inputs.shiftAllowance + allowances.filter((item) => item.type?.kwsp).reduce((sum, item) => sum + item.amount, 0);
+  // PERKESO, EIS and SKBBK count everything except the allowances that are not flagged for them, and other additions that are not back pay.
+  const socsoWage = gross - leaveCut - allowances.filter((item) => !(item.type?.perkeso)).reduce((sum, item) => sum + item.amount, 0) - inputs.otherAllowance + wageBack;
   const rate = typeof s.epfRate === 'number' ? s.epfRate : 11;
   const k = kwsp(kwspWage, rate), p = perkeso(socsoWage), e = eis(socsoWage);
   const useSocso = flag(s, 'socsoEmployed', true), useEis = flag(s, 'eis', true);
