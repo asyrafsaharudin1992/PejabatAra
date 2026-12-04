@@ -66,8 +66,13 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
   const editLines = (next: Adjustment[]) => set({ adjustments: next });
   const fill = () => {
     if (!person) return;
-    set({ ot10: person.attendanceOt?.ot10 || 0, ot15: person.attendanceOt?.ot15 || 0, ot20: person.attendanceOt?.ot20 || 0, ot30: person.attendanceOt?.ot30 || 0, restDays: person.attendanceRestPh?.restDays || 0, phDays: person.attendanceRestPh?.phDays || 0, unpaidDays: person.attendanceUnpaid || 0 });
-    setNote('OT, rest and public holiday days and unpaid days filled from Attendance and Leave. Check them, then press Update.');
+    const found = { ot10: person.attendanceOt?.ot10 || 0, ot15: person.attendanceOt?.ot15 || 0, ot20: person.attendanceOt?.ot20 || 0, ot30: person.attendanceOt?.ot30 || 0, restDays: person.attendanceRestPh?.restDays || 0, phDays: person.attendanceRestPh?.phDays || 0, unpaidDays: person.attendanceUnpaid || 0 };
+    const changed = Object.entries(found).some(([key, value]) => (Number(inputs[key as keyof typeof found]) || 0) !== value);
+    set(found);
+    const range = payPeriod(year, month), span = `${dmy(range.from)} to ${dmy(range.to)}`;
+    setNote(changed ? 'OT, rest and public holiday days and unpaid days filled from Attendance and Leave. Check them, then press Update.'
+      : Object.values(found).some(Boolean) ? `The figures already match Attendance and Leave for ${span}. Nothing changed.`
+      : `No approved OT, rest or public holiday days or unpaid leave for ${span}. Nothing to fill.`);
   };
   const update = async () => {
     if (!person) return;
@@ -213,7 +218,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
         {locked && <span className="mr-auto text-sm text-slate-500">{isFinalPay(person.payslip?.result) ? 'This final pay is locked, so it can only be read. Unlock it below to change it.' : 'This month is locked, so it can only be read. Unlock it in Pay run to change it.'}</span>}
         {!locked && <button type="button" onClick={fill} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b]" title="Fills OT, rest and PH days and unpaid days from Attendance and Leave">Fill from Attendance</button>}
         {!locked && <button type="button" disabled={!dirty || busy} onClick={() => { setInputs({ ...NO_INPUTS, ...(person.payslip?.inputs || {}) }); setNote(''); }} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-600 disabled:opacity-40">Cancel</button>}
-        {!locked && <button type="button" disabled={!dirty || busy || !show} onClick={() => void update()} title={show ? '' : 'Press Show amounts first'} className="h-10 rounded-xl bg-[#0b587b] px-5 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Update'}</button>}
+        {!locked && <button type="button" disabled={(!dirty && Boolean(person.payslip)) || busy || !show} onClick={() => void update()} title={!show ? 'Press Show amounts first' : !dirty && person.payslip ? 'Saved already: there is no change to save' : ''} className="h-10 rounded-xl bg-[#0b587b] px-5 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Update'}</button>}
       </div>
       {leftInPeriod(person.resignDate, year, month) && (!locked || isFinalPay(person.payslip?.result)) && <FinalPay key={`${person.id}-${month}`} year={year} month={month} monthName={MONTHS[month - 1]} person={person} defaultValueDate={finalPayValueDate(person.resignDate as string)} locked={locked} ready={show && !dirty && !busy && !comparison} saved={Boolean(person.payslip)} inputs={inputs} onDone={async (message) => { await load(person.id); setNote(message); }} onError={onError} />}
     </>}
