@@ -18,7 +18,7 @@ import { HRPayrollCompare } from './HRPayrollCompare';
 import { HRPayslips } from './HRPayslips';
 import { MaybankPreview } from './HRIncentiveFinance';
 import { previewStatutory, type FilePreview } from './lib/payrollFilePreview';
-import { calculatePayslip, NO_INPUTS, payPeriod, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
+import { calculatePayslip, NO_INPUTS, payPeriod, type PayInputs, type PayStaff, type PayYtd, isFinalPay } from './lib/payrollRun';
 
 // Payroll room, built a piece at a time: it replaces Infotech's Info-Pay from the November 2026 pay run.
 // Nothing here changes any pay record yet; the list shows what is in place and what is still to come.
@@ -99,7 +99,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
   const withUnpaid = (staff || []).filter((member) => Number(member.attendanceUnpaid || 0) > 0);
   const fillOt = () => {
     // The OT hour columns and the unpaid days (approved unpaid leave in the pay period) are filled; nothing else changes.
-    setInputs((current) => ({ ...current, ...Object.fromEntries((staff || []).map((member) => [member.id, { ...(current[member.id] || NO_INPUTS), ot10: member.attendanceOt?.ot10 || 0, ot15: member.attendanceOt?.ot15 || 0, ot20: member.attendanceOt?.ot20 || 0, ot30: member.attendanceOt?.ot30 || 0, restDays: member.attendanceRestPh?.restDays || 0, phDays: member.attendanceRestPh?.phDays || 0, unpaidDays: member.attendanceUnpaid || 0 }])) }));
+    setInputs((current) => ({ ...current, ...Object.fromEntries((staff || []).filter((member) => member.payslip?.status !== 'locked').map((member) => [member.id, { ...(current[member.id] || NO_INPUTS), ot10: member.attendanceOt?.ot10 || 0, ot15: member.attendanceOt?.ot15 || 0, ot20: member.attendanceOt?.ot20 || 0, ot30: member.attendanceOt?.ot30 || 0, restDays: member.attendanceRestPh?.restDays || 0, phDays: member.attendanceRestPh?.phDays || 0, unpaidDays: member.attendanceUnpaid || 0 }])) }));
     const parts = [withAttendanceOt.length ? `OT for ${withAttendanceOt.length} staff` : '', withUnpaid.length ? `unpaid leave for ${withUnpaid.length} staff (${withUnpaid.map((member) => `${shortName(member.fullName)} ${member.attendanceUnpaid} d`).join(', ')})` : ''].filter(Boolean);
     setNote(parts.length ? `Filled from Attendance and Leave: ${parts.join('; ')}. Check it, then Save draft.` : 'No OT or unpaid leave approved for this pay period.');
   };
@@ -132,7 +132,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
   const save = async (lock: boolean) => {
     setBusy(lock ? 'lock' : 'save'); setNote('');
     try {
-      const response = await officeFetch(`${API}&action=payroll_save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year, month, lock, company: branch === 'both' ? '' : branch, items: (staff || []).map((member) => ({ employeeId: member.id, inputs: inputs[member.id] || NO_INPUTS })) }) });
+      const response = await officeFetch(`${API}&action=payroll_save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year, month, lock, company: branch === 'both' ? '' : branch, items: (staff || []).filter((member) => member.payslip?.status !== 'locked').map((member) => ({ employeeId: member.id, inputs: inputs[member.id] || NO_INPUTS })) }) });
       const data = await response.json();
       if (data.error) throw new Error(data.error);
       setNote(lock ? `${MONTH_NAMES[month - 1]} ${year} is locked.` : `Draft saved for ${data.saved} staff.`);
@@ -193,7 +193,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
       <div className="mt-4 overflow-x-auto"><table className="no-stack w-full min-w-[2250px] text-left text-xs">
         <thead><tr className="text-[10px] font-bold uppercase tracking-wider text-slate-400"><th className="sticky left-0 z-10 min-w-[190px] bg-white py-2 pr-3">Staff</th><th className="pr-3 text-right">Basic</th>{FIELDS.map(([, label]) => <th key={label} className="pr-2">{label}</th>)}<th className="pr-3 text-right">Gross</th><th className="pr-3 text-right">KWSP</th><th className="pr-3 text-right">PERKESO</th><th className="pr-3 text-right">EIS</th><th className="pr-3 text-right">SKBBK</th><th className="pr-3 text-right">PCB</th><th className="pr-3 text-right">Net</th><th className="text-right" title="Paid by the employer, 1% of basic pay. Not taken from the staff member's pay.">HRDF<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th><th className="pl-3 text-right" title="Paid by the employer, not taken from the staff member's pay.">KWSP<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th><th className="pl-3 text-right" title="Paid by the employer, not taken from the staff member's pay.">PERKESO<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th><th className="pl-3 text-right" title="Paid by the employer, not taken from the staff member's pay.">EIS<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th><th className="pl-3 text-right" title="Paid by the employer, not taken from the staff member's pay.">Employer total<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th></tr></thead>
         <tbody>{rows.map(({ member, out }) => { const slipLocked = member.payslip?.status === 'locked'; return <tr key={member.id} className="border-t border-slate-100">
-          <td className="sticky left-0 z-10 min-w-[190px] bg-white py-2 pr-3 shadow-[2px_0_0_0_#f1f5f9]"><p className="font-semibold text-[#14233b]">{member.fullName}<PayFlag kind={payFlagOf(member.payslip?.result)} /></p><p className="text-[10px] text-slate-400">{member.employeeCode}{!member.hasYtd && ' · no year-to-date'}{member.status === 'Inactive' && ' · left, final pay'}{slipLocked && ' · locked'}</p></td>
+          <td className="sticky left-0 z-10 min-w-[190px] bg-white py-2 pr-3 shadow-[2px_0_0_0_#f1f5f9]"><p className="font-semibold text-[#14233b]">{member.fullName}<PayFlag kind={payFlagOf(member.payslip?.result)} /></p><p className="text-[10px] text-slate-400">{member.employeeCode}{!member.hasYtd && ' · no year-to-date'}{member.status === 'Inactive' && ' · left, final pay'}{slipLocked && (isFinalPay(member.payslip?.result) ? ' · final pay locked, paid separately' : ' · locked')}</p></td>
           <td className="pr-3 text-right">{cell(out.basic)}</td>
           {FIELDS.map(([key]) => <td key={key} className="pr-2"><input type="number" min="0" step="0.01" disabled={slipLocked} value={inputs[member.id]?.[key] || ''} onChange={(event) => setInputs({ ...inputs, [member.id]: { ...(inputs[member.id] || NO_INPUTS), [key]: Number(event.target.value) || 0 } })} className="h-8 w-[74px] rounded-lg border border-slate-200 px-2 text-right disabled:bg-slate-50" /></td>)}
           <td className="pr-3 text-right font-semibold">{cell(out.gross)}</td><td className="pr-3 text-right">{cell(out.kwspEmployee)}</td><td className="pr-3 text-right">{cell(out.socsoEmployee)}</td><td className="pr-3 text-right">{cell(out.eisEmployee)}</td><td className="pr-3 text-right">{cell(out.skbbk)}</td><td className="pr-3 text-right">{cell(out.pcb)}</td><td className="pr-3 text-right font-bold text-[#0b587b]">{cell(out.net)}</td><td className="text-right text-slate-600">{cell(out.hrdf || 0)}</td><td className="pl-3 text-right text-slate-600">{cell(out.kwspEmployer)}</td><td className="pl-3 text-right text-slate-600">{cell(out.socsoEmployer)}</td><td className="pl-3 text-right text-slate-600">{cell(out.eisEmployer)}</td><td className="pl-3 text-right font-semibold text-slate-700">{cell((out.hrdf || 0) + out.kwspEmployer + out.socsoEmployer + out.eisEmployer)}</td>
@@ -260,7 +260,7 @@ function PayrollFinance({ onError }: { onError: (message: string) => void }) {
     try {
       const response = await officeFetch(urlOf(kind)); const data = await response.json(); if (data.error) throw new Error(data.error);
       downloadBlob([kind === 'bank' ? data.csv : data.content], data.file, 'text/plain');
-      setNote(`${data.file}: ${data.count} staff.${data.problems.length ? ` Check: ${data.problems.join('; ')}` : ''}`);
+      setNote(`${data.file}: ${data.count} staff.${data.finalPaid ? ` ${data.finalPaid} final pay left out (paid separately).` : ''}${data.problems.length ? ` Check: ${data.problems.join('; ')}` : ''}`);
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to make the file.'); } finally { setBusy(false); }
   };
   const openPreview = async () => {

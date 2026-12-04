@@ -1,0 +1,69 @@
+import { useState } from 'react';
+import { Download, Eye, Lock } from 'lucide-react';
+import { officeFetch } from './lib/officeApi';
+import { downloadBlob } from './lib/downloadBlob';
+import { MaybankPreview } from './HRIncentiveFinance';
+import type { PayInputs } from './lib/payrollRun';
+
+// Final pay for someone who left in the pay period: lock their payslip alone, then make a Maybank file for them only.
+// The month's pay run and its salary file go on without them; KWSP, PERKESO / EIS and ePCB are still filed for the month with everyone.
+const API = '/api/status?resource=hr';
+type BankFile = { company: string; file: string; csv: string; count: number; total: number; problems: string[] };
+type Props = {
+  key?: string;
+  year: number; month: number; monthName: string; person: { id: string; fullName: string; company: string; earlierLocked?: boolean };
+  defaultValueDate: string; locked: boolean; ready: boolean; saved: boolean; inputs: PayInputs;
+  onDone: (message: string) => Promise<void>; onError: (message: string) => void;
+};
+
+export function FinalPay({ year, month, monthName, person, defaultValueDate, locked, ready, saved, inputs, onDone, onError }: Props) {
+  const [valueDate, setValueDate] = useState(defaultValueDate);
+  const [busy, setBusy] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [reason, setReason] = useState('');
+  const [preview, setPreview] = useState<BankFile | null>(null);
+  const post = async (action: string, body: object, message: string) => {
+    setBusy(true);
+    try {
+      const response = await officeFetch(`${API}&action=${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await response.json();
+      if (!response.ok || data.error) throw new Error(data.error || 'Unable to save.');
+      await onDone(message);
+    } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to save.'); }
+    setBusy(false);
+  };
+  const lock = () => {
+    if (!window.confirm(`Lock the final pay of ${person.fullName} for ${monthName} ${year}? ${person.fullName} can then see the payslip, and OT or clocks in this pay period can no longer be changed.`)) return;
+    void post('payroll_save', { year, month, lock: true, finalPay: true, items: [{ employeeId: person.id, inputs }] }, `Final pay of ${person.fullName} is locked. Now make the Maybank file below.`);
+  };
+  const bank = async (show: boolean) => {
+    setBusy(true);
+    try {
+      const response = await officeFetch(`${API}&action=payroll_bank&year=${year}&month=${month}&company=${person.company}&valueDate=${valueDate}&employeeId=${person.id}`);
+      const data = await response.json();
+      if (!response.ok || data.error) throw new Error(data.error || 'Unable to make the file.');
+      if (show) setPreview({ ...data, company: person.company });
+      else downloadBlob([data.csv], data.file, 'text/plain');
+    } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to make the file.'); }
+    setBusy(false);
+  };
+  return <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50/50 p-4">
+    <div><h3 className="font-semibold text-[#14233b]">Final pay (paid on its own, before the month)</h3>
+      <p className="text-sm text-slate-600">1. Check the figures and press <b>Update</b>. 2. <b>Lock final pay</b>. 3. Make the <b>Maybank</b> file for this person. The monthly salary file leaves this person out. KWSP, PERKESO / EIS and ePCB are filed with the month as usual.</p></div>
+    {!locked ? <div className="flex flex-wrap items-center gap-3">
+      <button type="button" disabled={busy || !ready || !saved || !person.earlierLocked} onClick={lock} className="inline-flex h-10 items-center gap-2 rounded-xl bg-slate-800 px-4 text-sm font-bold text-white disabled:opacity-40"><Lock className="h-4 w-4" />{busy ? 'Locking…' : 'Lock final pay'}</button>
+      <span className="text-xs text-slate-500">{!person.earlierLocked ? 'Lock the earlier month first.' : !saved ? 'Press Update first to save the figures.' : !ready ? 'Press Show amounts, and Update if you changed anything.' : ''}</span>
+    </div> : <div className="flex flex-wrap items-end gap-2">
+      <label className="text-xs font-semibold text-slate-600">Maybank value date<input type="date" value={valueDate} onChange={(event) => setValueDate(event.target.value)} className="mt-1 block h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800" /></label>
+      <button type="button" disabled={busy || !valueDate} onClick={() => void bank(false)} className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0b587b] px-4 text-sm font-bold text-white disabled:opacity-40"><Download className="h-4 w-4" />Maybank</button>
+      <button type="button" disabled={busy || !valueDate} onClick={() => void bank(true)} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40"><Eye className="h-4 w-4" />Preview Maybank</button>
+      {!unlocking && <button type="button" disabled={busy} onClick={() => setUnlocking(true)} className="ml-auto h-10 rounded-xl border border-rose-200 bg-white px-4 text-sm font-bold text-rose-700">Unlock final pay</button>}
+    </div>}
+    {locked && unlocking && <div className="space-y-2">
+      <p className="text-sm text-rose-800">If the bank file was already uploaded, this person has been paid. This is written to the audit record.</p>
+      <label className="block text-sm font-semibold text-slate-700">Reason (required)<input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} className="mt-1 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal" /></label>
+      <div className="flex gap-2"><button type="button" disabled={busy || reason.trim().length < 5} onClick={() => void post('payroll_unlock', { year, month, employeeId: person.id, reason: reason.trim() }, `Final pay of ${person.fullName} is unlocked.`)} className="h-10 rounded-xl bg-rose-600 px-4 text-sm font-bold text-white disabled:opacity-50">Yes, unlock</button><button type="button" onClick={() => setUnlocking(false)} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-600">No, keep it locked</button></div>
+    </div>}
+    {preview && <MaybankPreview preview={preview} title={`Maybank final pay file ${preview.company} · ${person.fullName}`} onClose={() => setPreview(null)} />}
+  </div>;
+}

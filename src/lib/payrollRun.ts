@@ -163,6 +163,16 @@ export function calculatePayslip(staff: PayStaff, given: PayInputs, ytd: PayYtd,
   };
 }
 
+// Final pay: someone whose last day falls inside a month's pay period can be paid early, on their own (as Infotech pays a leaver within days of the
+// last day). Their slip is locked alone, is paid with its own Maybank file and is left out of the monthly one. KWSP, PERKESO / EIS and ePCB stay monthly.
+export function leftInPeriod(resignDate: string | null | undefined, year: number, month: number) {
+  const period = payPeriod(year, month);
+  return Boolean(resignDate && resignDate >= period.from && resignDate <= period.to);
+}
+export const isFinalPay = (result: unknown) => Boolean((result as { finalPay?: unknown } | null | undefined)?.finalPay);
+// Three days after the last day of work: the Maybank value date offered for a final pay.
+export const finalPayValueDate = (resignDate: string) => new Date(Date.parse(`${resignDate}T00:00:00Z`) + 3 * 86400000).toISOString().slice(0, 10);
+
 // A staff member is in a month's pay run only if they had joined by the last day of its pay period (the 19th). Someone who starts after it is first paid
 // the next month, for the days from the date joined.
 export const joinedForPay = (joinDate: string | null | undefined, year: number, month: number) => !joinDate || joinDate <= payPeriod(year, month).to;

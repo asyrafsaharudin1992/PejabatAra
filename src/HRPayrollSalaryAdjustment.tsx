@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { officeFetch } from './lib/officeApi';
-import { ADJUSTMENT_TYPES, NO_INPUTS, adjustmentTotals, calculatePayslip, payPeriod, proratedSalary, type Adjustment, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
+import { ADJUSTMENT_TYPES, NO_INPUTS, adjustmentTotals, calculatePayslip, finalPayValueDate, isFinalPay, leftInPeriod, payPeriod, proratedSalary, type Adjustment, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
 import { card } from './AssessmentStaff';
 import { PayFlag, payFlagOf } from './PayFlag';
+import { FinalPay } from './HRFinalPay';
 
 // Payroll > Salary adjustment: one person's pay for one month on a single screen, laid out like Infotech's Monthly Activity > Salary Adjustment
 // (salary, additions and deductions, OT, unpaid, shift, rest day and public holiday, total wages, contributions). Everything is worked out live
 // with the same calculation as Pay run; Update saves that person's draft, so Pay run, the payslip and the files follow it. A locked month is read only.
-type Person = PayStaff & { id: string; company: string; employeeCode: string; fullName: string; status?: string; ytd: PayYtd; attendanceRestPh?: { restDays: number; phDays: number }; attendanceUnpaid?: number; attendanceOt?: { ot10?: number; ot15?: number; ot20?: number; ot30?: number }; payslip: { status: 'draft' | 'locked'; inputs: PayInputs; result?: Record<string, unknown> } | null };
+type Person = PayStaff & { earlierLocked?: boolean; id: string; company: string; employeeCode: string; fullName: string; status?: string; ytd: PayYtd; attendanceRestPh?: { restDays: number; phDays: number }; attendanceUnpaid?: number; attendanceOt?: { ot10?: number; ot15?: number; ot20?: number; ot30?: number }; payslip: { status: 'draft' | 'locked'; inputs: PayInputs; result?: Record<string, unknown> } | null };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const API = '/api/status?resource=hr';
 const field = 'h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm';
@@ -31,21 +32,26 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
   const [search, setSearch] = useState('');
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [leaversOnly, setLeaversOnly] = useState(false);
+  const [comparison, setComparison] = useState(false);
   const [note, setNote] = useState('');
   const load = async (keep = '') => {
     setStaff(null); setNote('');
     try {
       const data = await (await officeFetch(`${API}&action=payroll_month&year=${year}&month=${month}`)).json();
       if (data.error) throw new Error(data.error);
-      setStaff(data.staff);
+      setStaff(data.staff); setComparison(Boolean(data.comparison));
       const pick = data.staff.find((person: Person) => person.id === (keep || id)) || data.staff[0];
       if (pick) { setId(pick.id); setInputs({ ...NO_INPUTS, ...(pick.payslip?.inputs || {}) }); }
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to load the month.'); setStaff([]); }
   };
   useEffect(() => { void load(); }, [month]);
-  const list = useMemo(() => (staff || []).filter((person) => !search || `${person.fullName} ${person.employeeCode}`.toLowerCase().includes(search.toLowerCase())), [staff, search]);
+  const leavers = (staff || []).filter((person) => leftInPeriod(person.resignDate, year, month));
+  const list = useMemo(() => (staff || []).filter((person) => (!leaversOnly || leftInPeriod(person.resignDate, year, month)) && (!search || `${person.fullName} ${person.employeeCode}`.toLowerCase().includes(search.toLowerCase()))), [staff, search, leaversOnly, month]);
   const person = (staff || []).find((item) => item.id === id) || null;
   const choose = (next: Person | undefined) => { if (!next) return; setId(next.id); setInputs({ ...NO_INPUTS, ...(next.payslip?.inputs || {}) }); setNote(''); };
+  // With only resigned staff listed, the person on screen is always one of them (also after changing month).
+  useEffect(() => { if (leaversOnly && list.length && !list.some((item) => item.id === id)) choose(list[0]); }, [leaversOnly, list]);
   const step = (by: number) => { const at = list.findIndex((item) => item.id === id); choose(list[Math.min(list.length - 1, Math.max(0, at + by))]); };
   const locked = person?.payslip?.status === 'locked';
   const out = useMemo(() => {
@@ -114,9 +120,12 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
       <button type="button" aria-label="Next" onClick={() => step(1)} className="grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-[#0b587b]"><ChevronRight className="h-4 w-4" /></button>
       <input aria-label="Search staff" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or code" className={`${field} h-10 w-48`} />
       <select aria-label="Staff" value={id} onChange={(event) => choose((staff || []).find((item) => item.id === event.target.value))} className={`${field} h-10 min-w-[260px] flex-1`}>{list.map((item) => <option key={item.id} value={item.id}>{payFlagOf(item.payslip?.result) ? '⚑ ' : ''}{item.employeeCode} · {item.fullName}</option>)}</select>
+      <button type="button" aria-pressed={leaversOnly} onClick={() => { const next = !leaversOnly; setLeaversOnly(next); if (next && leavers.length && !leavers.some((item) => item.id === id)) choose(leavers[0]); }} className={`h-10 rounded-xl border px-3 text-sm font-semibold ${leaversOnly ? 'border-rose-600 bg-rose-600 text-white' : 'border-slate-200 bg-white text-rose-700'}`}>Resigned this period ({leavers.length})</button>
     </div>
+    {leaversOnly && staff && !leavers.length && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Nobody's last day falls in this pay period. Set the last day on the staff profile, or choose another month.</p>}
     {note && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{note}</p>}
     {!staff ? <p className="text-sm text-slate-500">Loading…</p> : !person || !out || !earned ? <p className="text-sm text-slate-500">No staff found for this month.</p> : <>
+      {leftInPeriod(person.resignDate, year, month) && <p className="rounded-xl bg-rose-50 p-3 text-center text-sm font-semibold text-rose-700">Resigned staff. Last day: {dmy(person.resignDate as string)}</p>}
       <div className="rounded-2xl bg-[#f4fafd] p-4">
         <p className="text-lg font-bold text-[#14233b]">{person.employeeCode} : {person.fullName} <span className="ml-2 text-xs font-semibold text-emerald-600">{person.status || 'Active'}{locked ? ' · locked' : ''}</span><PayFlag kind={payFlagOf(person.payslip?.result)} /></p>
         <div className="mt-2 grid gap-x-6 gap-y-1 text-sm text-slate-600 sm:grid-cols-2">
@@ -201,11 +210,12 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
         </tbody></table>
       </Box>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {locked && <span className="mr-auto text-sm text-slate-500">This month is locked, so it can only be read. Unlock it in Pay run to change it.</span>}
+        {locked && <span className="mr-auto text-sm text-slate-500">{isFinalPay(person.payslip?.result) ? 'This final pay is locked, so it can only be read. Unlock it below to change it.' : 'This month is locked, so it can only be read. Unlock it in Pay run to change it.'}</span>}
         {!locked && <button type="button" onClick={fill} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b]" title="Fills OT, rest and PH days and unpaid days from Attendance and Leave">Fill from Attendance</button>}
         {!locked && <button type="button" disabled={!dirty || busy} onClick={() => { setInputs({ ...NO_INPUTS, ...(person.payslip?.inputs || {}) }); setNote(''); }} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-600 disabled:opacity-40">Cancel</button>}
         {!locked && <button type="button" disabled={!dirty || busy || !show} onClick={() => void update()} title={show ? '' : 'Press Show amounts first'} className="h-10 rounded-xl bg-[#0b587b] px-5 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Update'}</button>}
       </div>
+      {leftInPeriod(person.resignDate, year, month) && (!locked || isFinalPay(person.payslip?.result)) && <FinalPay key={`${person.id}-${month}`} year={year} month={month} monthName={MONTHS[month - 1]} person={person} defaultValueDate={finalPayValueDate(person.resignDate as string)} locked={locked} ready={show && !dirty && !busy && !comparison} saved={Boolean(person.payslip)} inputs={inputs} onDone={async (message) => { await load(person.id); setNote(message); }} onError={onError} />}
     </>}
   </section>;
 }

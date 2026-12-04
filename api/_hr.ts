@@ -12,7 +12,7 @@ import { codesOf, INCENTIVE_CODES, INCENTIVE_GROUPS } from '../src/lib/incentive
 import { hrCalendarAction } from './_hr-calendar.js';
 import { newCode } from '../src/lib/shiftCodes.js';
 import { payslipLeave, unpaidByDate } from './_leave-summary.js';
-import { ADJUSTMENT_TYPES, calculatePayslip, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross } from '../src/lib/payrollRun.js';
+import { ADJUSTMENT_TYPES, calculatePayslip, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay } from '../src/lib/payrollRun.js';
 import { epcbFile, epfFormA, socsoFile } from '../src/lib/payrollFiles.js';
 import { fluFormHr, fluFormOpen } from './_staff-forms.js';
 import { pdfFormHrAction } from './_pdf-forms.js';
@@ -2293,6 +2293,9 @@ export async function hrHandler(req: any, res: any) {
       const lock = body.lock === true;
       if (lock && context.comparison) throw fail(400, 'This month is only for comparison with Infotech and cannot be locked.');
       const items: { employeeId: string; inputs: any }[] = Array.isArray(body.items) ? body.items : [];
+      // Final pay: one person who left in this pay period is locked alone, ahead of the month.
+      const finalPay = body.finalPay === true;
+      if (finalPay && (!lock || items.length !== 1)) throw fail(400, 'Final pay is locked for one staff member at a time.');
       const byId = new Map(context.staff.map((member: any) => [member.id, member]));
       const now = new Date().toISOString();
       const rows: any[] = [];
@@ -2300,14 +2303,17 @@ export async function hrHandler(req: any, res: any) {
         const member: any = byId.get(String(item?.employeeId));
         if (!member) continue;
         if (member.payslip?.status === 'locked') throw fail(409, `${member.fullName}'s payslip for this month is already locked.`);
+        if (finalPay && !leftInPeriod(member.resignDate, year, month)) throw fail(400, `Final pay is only for staff whose last day is inside this pay period. Check the last day on ${member.fullName}'s profile and the month chosen.`);
+        if (finalPay && !member.earlierLocked) throw fail(409, 'An earlier month is not locked yet, so the PCB is not final. Lock the earlier month first.');
         const num = (value: unknown) => Math.round(Math.max(0, Number(value) || 0) * 100) / 100;
         const inputs: PayInputs = { ...NO_INPUTS, ot: num(item.inputs?.ot), restPh: num(item.inputs?.restPh), shiftAllowance: num(item.inputs?.shiftAllowance), unpaidLeave: num(item.inputs?.unpaidLeave), otherAllowance: num(item.inputs?.otherAllowance), otherDeduction: num(item.inputs?.otherDeduction), ot10: num(item.inputs?.ot10), ot15: num(item.inputs?.ot15), ot20: num(item.inputs?.ot20), ot30: num(item.inputs?.ot30), restDays: num(item.inputs?.restDays), phDays: num(item.inputs?.phDays), unpaidDays: num(item.inputs?.unpaidDays), annualLeaveDeduction: num(item.inputs?.annualLeaveDeduction), adjustments: cleanAdjustments(item.inputs?.adjustments) };
         const result = calculatePayslip({ basicSalary: member.basicSalary, fixedAllowances: member.fixedAllowances, maritalStatus: member.maritalStatus, spouseWorking: member.spouseWorking, children: member.children, settings: member.settings, joinDate: member.joinDate, resignDate: member.resignDate, salaryChanges: member.salaryChanges, workDays: member.workDays }, inputs, member.ytd, year, month);
         // Locking keeps the leave summary of that moment on the payslip, so the balance shown later is the one at the end of the pay period.
-        const saved: any = lock ? { ...result, leave: await payslipLeave(db, member.id, year, month) } : result;
+        const saved: any = lock ? { ...result, leave: await payslipLeave(db, member.id, year, month), ...(finalPay ? { finalPay: { lastDay: member.resignDate, lockedAt: now } } : {}) } : result;
         rows.push({ employee_id: member.id, year, month, status: lock ? 'locked' : 'draft', inputs, result: saved, locked_at: lock ? now : null, updated_at: now });
       }
-      if (lock) {
+      if (finalPay && !rows.length) throw fail(400, 'That staff member is not on this month\'s pay run.');
+      if (lock && !finalPay) {
         // Locking for one branch (KJ or SK) only needs the staff of that branch; with no branch chosen it needs everyone.
         const scope = ['KJ', 'SK'].includes(String(body.company)) ? String(body.company) : '';
         const missing = context.staff.filter((member: any) => (!scope || member.company === scope) && member.payslip?.status !== 'locked' && !rows.some((row) => row.employee_id === member.id));
@@ -2325,15 +2331,21 @@ export async function hrHandler(req: any, res: any) {
       if (!(year >= 2026 && year <= 2100) || !(month >= 1 && month <= 12)) throw fail(400, 'Choose a month.');
       if (`${year}-${String(month).padStart(2, '0')}` < '2026-11') throw fail(400, 'Months paid in Infotech (up to October 2026) cannot be unlocked.');
       if (reason.length < 5) throw fail(400, 'Write the reason for unlocking (at least 5 letters).');
-      const { data: later, error: laterError } = await db.from('hr_payslips').select('year,month').eq('status', 'locked').or(`year.gt.${year},and(year.eq.${year},month.gt.${month})`).limit(1);
+      // With a staff member named, only their final pay is unlocked. Unlocking the month leaves final pays locked: that money has already gone.
+      const only = text(body.employeeId, 60);
+      const { data: later, error: laterError } = await db.from('hr_payslips').select('employee_id,year,month,finalPay:result->finalPay').eq('status', 'locked').or(`year.gt.${year},and(year.eq.${year},month.gt.${month})`).limit(1000);
       if (laterError) throw laterError;
-      if (later?.length) throw fail(409, `${MONTHS[later[0].month - 1].toUpperCase()} ${later[0].year} is still locked. Unlock the later month first.`);
-      const { data: slips, error: slipError } = await db.from('hr_payslips').select('employee_id').eq('year', year).eq('month', month).eq('status', 'locked');
+      const { data: found, error: slipError } = await db.from('hr_payslips').select('employee_id,finalPay:result->finalPay').eq('year', year).eq('month', month).eq('status', 'locked');
       if (slipError) throw slipError;
-      if (!slips?.length) throw fail(400, 'This month is not locked.');
-      const { error } = await db.from('hr_payslips').update({ status: 'draft', locked_at: null, updated_at: new Date().toISOString() }).eq('year', year).eq('month', month).eq('status', 'locked');
+      const slips: any[] = (found || []).filter((row: any) => only ? row.employee_id === only && row.finalPay : !row.finalPay);
+      if (!slips.length) throw fail(400, only ? 'There is no locked final pay for this staff member in this month.' : 'This month is not locked.');
+      const ids = slips.map((row: any) => row.employee_id);
+      // A later month blocks the unlock; another person's later final pay does not, as its PCB does not depend on these payslips.
+      const block: any = (later || []).find((row: any) => ids.includes(row.employee_id) || (!only && !row.finalPay));
+      if (block) throw fail(409, `${MONTHS[block.month - 1].toUpperCase()} ${block.year} is still locked${block.finalPay ? ' (a final pay)' : ''}. Unlock the later one first.`);
+      const { error } = await db.from('hr_payslips').update({ status: 'draft', locked_at: null, updated_at: new Date().toISOString() }).eq('year', year).eq('month', month).eq('status', 'locked').in('employee_id', ids);
       if (error) throw error;
-      await db.from('hr_audit').insert(slips.map((row: any) => ({ employee_id: row.employee_id, action: 'update', changes: { payroll_unlocked: `${MONTHS[month - 1].toUpperCase()} ${year}`, reason, by: text((user as any)?.email, 120) }, changed_by: user.id })));
+      await db.from('hr_audit').insert(slips.map((row: any) => ({ employee_id: row.employee_id, action: 'update', changes: { payroll_unlocked: `${MONTHS[month - 1].toUpperCase()} ${year}${only ? ' (final pay)' : ''}`, reason, by: text((user as any)?.email, 120) }, changed_by: user.id })));
       return res.status(200).json({ unlocked: slips.length });
     }
 
@@ -2381,8 +2393,13 @@ export async function hrHandler(req: any, res: any) {
         ? await db.from('hr_incentive_pay').select('employee_id,amount').eq('claim_month', claimMonth).then((read: any) => ({ data: (read.data || []).map((row: any) => ({ employee_id: row.employee_id, result: { net: Number(row.amount) } })), error: read.error }))
         : await db.from('hr_payslips').select('employee_id,status,result').eq('year', year).eq('month', month);
       if (error) throw fail(400, incentiveRun ? 'Incentive pay is not set up yet.' : 'Payslips are not set up yet.');
-      const made = await buildMaybank(db, (slips || []).map((row: any) => ({ employee_id: row.employee_id, net: Number(row.result?.net || 0) })), company, valueDate);
-      return res.status(200).json({ file: `${incentiveRun ? 'MaybankInc' : 'MaybankSal'}_${company}_${year}-${String(month).padStart(2, '0')}.csv`, csv: made.csv, count: made.count, total: made.total, problems: made.problems });
+      // A final pay has its own file (employeeId) and is left out of the month's salary file, so nobody is paid twice.
+      const only = incentiveRun ? '' : text(req.query.employeeId, 60);
+      const paying = (slips || []).filter((row: any) => only ? row.employee_id === only && row.status === 'locked' && isFinalPay(row.result) : !isFinalPay(row.result));
+      if (only && !paying.length) throw fail(400, 'Lock the final pay first.');
+      const made = await buildMaybank(db, paying.map((row: any) => ({ employee_id: row.employee_id, net: Number(row.result?.net || 0) })), company, valueDate);
+      if (only && !made.count) throw fail(400, made.problems.join('; ') || 'This staff member is not in that company.');
+      return res.status(200).json({ file: `${incentiveRun ? 'MaybankInc' : only ? 'MaybankFinal' : 'MaybankSal'}_${company}_${year}-${String(month).padStart(2, '0')}${only ? `_${valueDate.slice(8, 10)}` : ''}.csv`, csv: made.csv, count: made.count, total: made.total, problems: made.problems, finalPaid: only ? 0 : (slips || []).length - paying.length });
     }
 
     // Files for the portals: KWSP Form A, PERKESO / EIS / SKBBK and ePCB, one company at a time, from the month's payslips.
