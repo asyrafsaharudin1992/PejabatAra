@@ -11,7 +11,7 @@ export const defaultVouchers: Voucher[] = [{
   label: "KJ",
   company: ["HSO HEALTHCARE SDN BHD", "D-13-GA TAMAN PRIMA SAUJANA 2/F", "TAMAN PRIMA SAUJANA, 43000 KAJANG", "Phone: 019 9120892  e-mail: admin@hsohealthcare.com"],
   sections: [
-    { title: "RESIDENT NIGHT SHIFT", lines: ["Night Shift Allowance (8pm-8am)", "      a. 0-10 patients : RM 200", "      b. 11-15 patients : RM 250", "      c. More than 15 patients : RM 300"] },
+    { title: "DIRECTOR NIGHT SHIFT", lines: ["Night Shift Allowance (8pm-8am)", "      a. 0-10 patients : RM 200", "      b. 11-15 patients : RM 250", "      c. More than 15 patients : RM 300"] },
     { title: "LOCUM 1ST DOCTOR", lines: ["Day Shift (8am - 8pm)", "Payment:", "1. 8am-6pm (RM 45 X 10hrs)", "2. 6pm-8pm (RM 50 X 2hrs)"] },
     { title: "LOCUM 1ST DOCTOR", lines: ["Night Shift (8pm-8am)", "Payment:", "1. 8pm-11pm (RM 50 X 3hrs)", "2. 11pm-8am (Flat Rate)", "      a. 0-10 patients : RM 300", "      b. 11-15 patients : RM 350", "      c. More than 15 patients : RM 400"] },
     { title: "LOCUM 2ND DOCTOR", lines: ["Night Shift (6pm-10pm)", "Payment:", "1. 6pm - 10pm (RM 45/hr with incentives)", "2. 8pm - 10pm (RM 60/hr without incentives)"] },
@@ -23,7 +23,7 @@ export const defaultVouchers: Voucher[] = [{
   label: "SK",
   company: ["HSO HEALTHCARE SDN BHD", "No. F-1-G, Blok F Putra Walk, Jalan PP 25", "Taman Pinggiran Putra, Pusat Bandar Putra Permai", "Phone: 019 9120892  e-mail: araserikembangan@hsohealthcare.com"],
   sections: [
-    { title: "RESIDENT NIGHT SHIFT", lines: ["Night Shift Allowance (8pm-8am)", "      a. 0-10 patients : RM 200", "      b. 11-15 patients : RM 250", "      c. More than 15 patients : RM 300"] },
+    { title: "DIRECTOR NIGHT SHIFT", lines: ["Night Shift Allowance (8pm-8am)", "      a. 0-10 patients : RM 200", "      b. 11-15 patients : RM 250", "      c. More than 15 patients : RM 300"] },
     { title: "LOCUM 1ST DOCTOR", lines: ["Day Shift (8am - 8pm)", "Bayaran:", "1. 8am-6pm (RM 45 X 10hrs)", "2. 6pm-8pm (RM 50 X 2hrs)"] },
     { title: "LOCUM 1ST DOCTOR", lines: ["Night Shift (8pm-8am)", "Bayaran:", "1. 8pm-11pm (RM 50 X 3hrs)", "2. 11pm-8am (Flat Rate)", "      a. 0-10 patients : RM 300", "      b. 11-15 patients : RM 350", "      c. More than 15 patients : RM 400"] },
     { title: "LOCUM 2ND DOCTOR", lines: ["Night Shift (6pm-10pm)", "Bayaran:", "1. 6pm-10pm (RM 45/hr with incentives)", "2. 8pm-10pm (RM 60/hr without incentives)"] },
