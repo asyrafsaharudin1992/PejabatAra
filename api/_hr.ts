@@ -385,7 +385,7 @@ async function payrollContext(db: any, year: number, month: number, viewOnly = f
     }
   }
   const [{ data: staffRows, error }, ytdRead, payslipRead, raiseRead] = await Promise.all([
-    db.from('hr_employees').select('id,company,employee_code,full_name,basic_salary,fixed_allowances,marital_status,spouse_working,children,payroll_settings,join_date,resign_date,status,holiday_group').or(`status.eq.Active,and(status.eq.Inactive,resign_date.gte.${periodFrom})`).order('company').order('employee_code'),
+    db.from('hr_employees').select('id,company,employee_code,full_name,basic_salary,fixed_allowances,marital_status,spouse_working,children,payroll_settings,join_date,resign_date,status,holiday_group,nationality,date_of_birth').or(`status.eq.Active,and(status.eq.Inactive,resign_date.gte.${periodFrom})`).order('company').order('employee_code'),
     db.from('hr_payroll_ytd').select('employee_id,as_of,wages,kwsp_relief,pcb_paid,zakat_paid,prev_as_of,prev_wages,prev_kwsp_relief,prev_pcb_paid').eq('year', year),
     db.from('hr_payslips').select('employee_id,month,status,inputs,result').eq('year', year),
     db.from('hr_career_history').select('employee_id,event_date,from_value,to_value').in('kind', ['Increment', 'Salary Adjustment']).gte('event_date', periodFrom).limit(2000),
@@ -426,7 +426,7 @@ async function payrollContext(db: any, year: number, month: number, viewOnly = f
     }
     const slip = own.find((item: any) => item.month === month);
     return {
-      id: row.id, company: row.company, employeeCode: row.employee_code, fullName: row.full_name, basicSalary: Number(row.basic_salary || 0), fixedAllowances: row.fixed_allowances || [], salaryChanges: raises.get(row.id) || [], workDays: raises.has(row.id) ? workDays.get(row.id) || [] : undefined,
+      id: row.id, company: row.company, nationality: row.nationality || '', dateOfBirth: row.date_of_birth || null, employeeCode: row.employee_code, fullName: row.full_name, basicSalary: Number(row.basic_salary || 0), fixedAllowances: row.fixed_allowances || [], salaryChanges: raises.get(row.id) || [], workDays: raises.has(row.id) ? workDays.get(row.id) || [] : undefined,
       maritalStatus: row.marital_status || '', spouseWorking: row.spouse_working, children: (row.children || []).map((child: any) => ({ dateOfBirth: child.dateOfBirth || null, studying: Boolean(child.studying) })),
       attendanceRestPh: { restDays: Math.round((attendanceRestPh.get(row.id)?.restDays || 0) * 100) / 100, phDays: Math.round((attendanceRestPh.get(row.id)?.phDays || 0) * 100) / 100 }, attendanceUnpaid: Math.round((attendanceUnpaid.get(row.id) || 0) * 100) / 100, attendanceOt: Object.fromEntries(Object.entries(attendanceOt.get(row.id) || {}).map(([key, value]) => [key, Math.round(Number(value) * 100) / 100])), settings: row.payroll_settings || {}, joinDate: row.join_date || null, resignDate: row.resign_date || null, status: row.status, ytd, hasYtd: Boolean(start), earlierLocked, payslip: slip ? { status: slip.status, inputs: slip.inputs, result: slip.result } : null,
     };

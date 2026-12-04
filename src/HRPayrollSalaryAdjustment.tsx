@@ -5,11 +5,12 @@ import { ADJUSTMENT_TYPES, NO_INPUTS, adjustmentTotals, calculatePayslip, finalP
 import { card } from './AssessmentStaff';
 import { PayFlag, payFlagOf } from './PayFlag';
 import { FinalPay } from './HRFinalPay';
+import { ContributionDetails, contributionLines, epfCalculation, type ContributionKind } from './ContributionDetails';
 
 // Payroll > Salary adjustment: one person's pay for one month on a single screen, laid out like Infotech's Monthly Activity > Salary Adjustment
 // (salary, additions and deductions, OT, unpaid, shift, rest day and public holiday, total wages, contributions). Everything is worked out live
 // with the same calculation as Pay run; Update saves that person's draft, so Pay run, the payslip and the files follow it. A locked month is read only.
-type Person = PayStaff & { earlierLocked?: boolean; id: string; company: string; employeeCode: string; fullName: string; status?: string; ytd: PayYtd; attendanceRestPh?: { restDays: number; phDays: number }; attendanceUnpaid?: number; attendanceOt?: { ot10?: number; ot15?: number; ot20?: number; ot30?: number }; payslip: { status: 'draft' | 'locked'; inputs: PayInputs; result?: Record<string, unknown> } | null };
+type Person = PayStaff & { nationality?: string; dateOfBirth?: string | null; earlierLocked?: boolean; id: string; company: string; employeeCode: string; fullName: string; status?: string; ytd: PayYtd; attendanceRestPh?: { restDays: number; phDays: number }; attendanceUnpaid?: number; attendanceOt?: { ot10?: number; ot15?: number; ot20?: number; ot30?: number }; payslip: { status: 'draft' | 'locked'; inputs: PayInputs; result?: Record<string, unknown> } | null };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const API = '/api/status?resource=hr';
 const field = 'h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm';
@@ -35,6 +36,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
   const [leaversOnly, setLeaversOnly] = useState(false);
   const [comparison, setComparison] = useState(false);
   const [note, setNote] = useState('');
+  const [detail, setDetail] = useState<ContributionKind | null>(null);
   const load = async (keep = '') => {
     setStaff(null); setNote('');
     try {
@@ -211,10 +213,11 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
       </div>
       <Box title="Contribution details">
         <table className="no-stack w-full text-left text-sm"><thead><tr className="text-[10px] font-bold uppercase tracking-wider text-slate-400"><th className="py-1.5" /><th className="text-right">Employee</th><th className="text-right">Employer</th></tr></thead><tbody>
-          {([['EPF', out.kwspEmployee, out.kwspEmployer], ['EIS', out.eisEmployee, out.eisEmployer], ['SOCSO', out.socsoEmployee, out.socsoEmployer], ['SKBBK', out.skbbk, null], ['MTD/PCB', out.pcb, null], ['HRDF', null, out.hrdf]] as [string, number | null, number | null][]).map(([name, a, b]) => <tr key={name} className="border-t border-slate-100"><td className="py-1.5 font-semibold text-slate-600">{name}</td><td className="text-right tabular-nums">{a === null ? '—' : cash(a)}</td><td className="text-right tabular-nums">{b === null ? '—' : cash(b)}</td></tr>)}
+          {([['EPF', out.kwspEmployee, out.kwspEmployer], ['EIS', out.eisEmployee, out.eisEmployer], ['SOCSO', out.socsoEmployee, out.socsoEmployer], ['SKBBK', out.skbbk, null], ['MTD/PCB', out.pcb, null], ['HRDF', null, out.hrdf]] as [string, number | null, number | null][]).map(([name, a, b]) => <tr key={name} className="border-t border-slate-100"><td className="py-1.5 font-semibold text-slate-600"><button type="button" aria-label={`${name} details`} title={show ? `${name} details` : 'Press Show amounts first'} disabled={!show} onClick={() => setDetail(name as ContributionKind)} className="mr-2 inline-grid h-7 w-7 place-items-center rounded-lg align-middle text-amber-600 hover:bg-amber-50 disabled:opacity-40"><Eye className="h-4 w-4" /></button>{name}</td><td className="text-right tabular-nums">{a === null ? '—' : cash(a)}</td><td className="text-right tabular-nums">{b === null ? '—' : cash(b)}</td></tr>)}
           <tr className="border-t border-slate-200 font-bold text-[#14233b]"><td className="py-1.5">Total</td><td className="text-right tabular-nums">{cash(out.kwspEmployee + out.eisEmployee + out.socsoEmployee + out.skbbk + out.pcb)}</td><td className="text-right tabular-nums">{cash(out.kwspEmployer + out.eisEmployer + out.socsoEmployer + out.hrdf)}</td></tr>
         </tbody></table>
       </Box>
+      {detail && show && <ContributionDetails kind={detail} title={`${person.employeeCode} · ${person.fullName} · ${MONTHS[month - 1]} ${year}`} rows={contributionLines(detail, person, inputs, out, year, month)} calculation={detail === 'EPF' ? epfCalculation(out, person.settings) : []} onClose={() => setDetail(null)} />}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {locked && <span className="mr-auto text-sm text-slate-500">{isFinalPay(person.payslip?.result) ? 'This final pay is locked, so it can only be read. Unlock it below to change it.' : 'This month is locked, so it can only be read. Unlock it in Pay run to change it.'}</span>}
         {!locked && <button type="button" onClick={fill} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b]" title="Fills OT, rest and PH days and unpaid days from Attendance and Leave">Fill from Attendance</button>}
