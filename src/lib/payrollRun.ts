@@ -25,7 +25,7 @@ export type PayInputs = { ot: number; restPh: number; shiftAllowance: number; un
 // A line HR adds for one person in a month (Payroll > Adjustments): a positive amount is added to the pay, a negative one is taken off.
 // Like "other allowance" it counts in the gross and the PCB, and not in KWSP or PERKESO. An incentive is the exception: it is paid and in the gross,
 // but is not taxed (as in Infotech, whose year-to-date wages leave it out).
-export type Adjustment = { type: string; amount: number; note: string; source?: 'incentive' };
+export type Adjustment = { type: string; amount: number; note: string; source?: 'incentive' | 'finalpay-incentive'; claimMonth?: string };
 export const ADJUSTMENT_TYPES = ['Advance', 'Director fee', 'Incentive', 'Bonus', 'Back pay', 'Other'];
 export const adjustmentTotals = (list?: Adjustment[]) => ({ add: money((list || []).reduce((sum, item) => sum + (item.amount > 0 ? item.amount : 0), 0)), less: money((list || []).reduce((sum, item) => sum + (item.amount < 0 ? -item.amount : 0), 0)) });
 export const incentivePay = (list?: Adjustment[]) => money((list || []).reduce((sum, item) => sum + (item.amount > 0 && (item.type === 'Incentive' || item.source === 'incentive') ? item.amount : 0), 0));
@@ -186,3 +186,12 @@ export function payPeriod(year: number, month: number) {
   const iso = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
   return { from: iso(prev.year, prev.month, 20), to: iso(year, month, 19) };
 }
+// A leaver's incentive can go out with the final pay instead of the incentive run (paid on the 16th of the month after the claim month). The claim
+// months still to be run: the month of the last day, and the one before it while its 16th has not come.
+export function leaverClaimMonths(resignDate: string, today: string) {
+  const at = (back: number) => { const index = Number(resignDate.slice(0, 4)) * 12 + Number(resignDate.slice(5, 7)) - 1 - back; return `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, '0')}`; };
+  const paidOn = (month: string) => { const index = Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7)); return `${Math.floor(index / 12)}-${String(index % 12 + 1).padStart(2, '0')}-16`; };
+  return [at(1), at(0)].filter((month) => month >= '2026-10' && paidOn(month) > today);
+}
+// What the incentive run still has to pay once the part that went out on payslips is taken off.
+export const incentiveStillDue = (nett: number, onPayslips: number) => Math.max(0, money(nett - onPayslips));

@@ -4,7 +4,7 @@ import { officeFetch } from './lib/officeApi';
 import { downloadBlob } from './lib/downloadBlob';
 import { payrollSummaryPdf, type SummaryRow } from './lib/payrollSummaryPdf';
 import { MaybankPreview } from './HRIncentiveFinance';
-import type { PayInputs } from './lib/payrollRun';
+import type { Adjustment, PayInputs } from './lib/payrollRun';
 
 // Final pay for someone who left in the pay period: lock their payslip alone, then make a Maybank file for them only.
 // The month's pay run and its salary file go on without them; KWSP, PERKESO / EIS and ePCB are still filed for the month with everyone.
@@ -13,11 +13,11 @@ type BankFile = { company: string; file: string; csv: string; count: number; tot
 type Props = {
   key?: string;
   year: number; month: number; monthName: string; person: { id: string; fullName: string; company: string; earlierLocked?: boolean };
-  report: SummaryRow; defaultValueDate: string; locked: boolean; publishedAt?: string; ready: boolean; saved: boolean; inputs: PayInputs;
-  onDone: (message: string) => Promise<void>; onError: (message: string) => void;
+  report: SummaryRow; defaultValueDate: string; locked: boolean; publishedAt?: string; shown: boolean; ready: boolean; saved: boolean; inputs: PayInputs;
+  onIncentive: (lines: Adjustment[], message: string) => void; onDone: (message: string) => Promise<void>; onError: (message: string) => void;
 };
 
-export function FinalPay({ year, month, monthName, person, report, defaultValueDate, locked, publishedAt, ready, saved, inputs, onDone, onError }: Props) {
+export function FinalPay({ year, month, monthName, person, report, defaultValueDate, locked, publishedAt, shown, ready, saved, inputs, onIncentive, onDone, onError }: Props) {
   const [valueDate, setValueDate] = useState(defaultValueDate);
   const [busy, setBusy] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
@@ -48,6 +48,22 @@ export function FinalPay({ year, month, monthName, person, report, defaultValueD
     catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to make the report.'); }
     setBusy(false);
   };
+  // The approved incentive not yet run, as lines on this payslip. The incentive Maybank file leaves it out once this payslip is locked.
+  const getIncentive = async () => {
+    setBusy(true);
+    try {
+      const response = await officeFetch(`${API}&action=payroll_leaver_incentive&year=${year}&month=${month}&employeeId=${person.id}`);
+      const data = await response.json();
+      if (!response.ok || data.error) throw new Error(data.error || 'Unable to read the incentive.');
+      const name = (value: string) => new Date(`${value}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+      const found = data.items as { claimMonth: string; amount: number; alreadyPaid: boolean }[];
+      const lines: Adjustment[] = found.filter((item) => item.amount > 0).map((item) => ({ type: 'Incentive', amount: item.amount, note: `Incentive ${name(item.claimMonth)}`, source: 'finalpay-incentive', claimMonth: item.claimMonth }));
+      const notes = [lines.length ? 'Approved incentive added under Additions / Deductions. Press Update.' : found.length ? 'No approved incentive to add.' : 'The incentive run for this period has already passed.',
+        ...found.filter((item) => item.alreadyPaid).map((item) => `${name(item.claimMonth)} is already marked as paid.`), data.waiting ? `${data.waiting} claim entries are not approved yet and are not included.` : ''];
+      onIncentive(lines, notes.filter(Boolean).join(' '));
+    } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to read the incentive.'); }
+    setBusy(false);
+  };
   const bank = async (show: boolean) => {
     setBusy(true);
     try {
@@ -62,6 +78,7 @@ export function FinalPay({ year, month, monthName, person, report, defaultValueD
   return <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50/50 p-4">
     <div><h3 className="font-semibold text-[#14233b]">Final pay (paid on its own, before the month)</h3>
       <p className="text-sm text-slate-600">1. Check the figures and press <b>Update</b>. 2. <b>Lock final pay</b>. 3. Make the <b>Maybank</b> file for this person and send it to Finance. 4. After it is paid, <b>Publish payslip</b>; until then the staff member does not see it. The monthly salary file leaves this person out. KWSP, PERKESO / EIS and ePCB are filed with the month as usual.</p></div>
+    {!locked && <div className="flex flex-wrap items-center gap-2"><button type="button" disabled={busy || !shown} onClick={() => void getIncentive()} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40">Get incentive</button><span className="text-xs text-slate-500">{shown ? 'Only if the incentive is to be paid now. Once locked, the incentive Maybank file leaves it out.' : 'Press Show amounts first.'}</span></div>}
     {!locked ? <div className="flex flex-wrap items-center gap-3">
       <button type="button" disabled={busy || !ready || !saved || !person.earlierLocked} onClick={lock} className="inline-flex h-10 items-center gap-2 rounded-xl bg-slate-800 px-4 text-sm font-bold text-white disabled:opacity-40"><Lock className="h-4 w-4" />{busy ? 'Locking…' : 'Lock final pay'}</button>
       <span className="text-xs text-slate-500">{!person.earlierLocked ? 'Lock the earlier month first.' : !saved ? 'Press Update first to save the figures.' : !ready ? 'Press Show amounts, and Update if you changed anything.' : ''}</span>

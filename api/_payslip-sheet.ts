@@ -8,7 +8,7 @@ export const PAYSLIP_STAFF = 'full_name,employee_code,company,designation,depart
 // The lines HR adds for one person in a month: at most 12, a type from the list, an amount (+ added, - taken off) and a short note.
 export function cleanAdjustments(value: unknown) {
   if (!Array.isArray(value)) return [];
-  return value.slice(0, 12).map((item: any) => ({ type: ADJUSTMENT_TYPES.includes(String(item?.type)) ? String(item.type) : 'Other', amount: Math.round((Number(item?.amount) || 0) * 100) / 100, note: String(item?.note ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60), ...(item?.source === 'incentive' ? { source: 'incentive' as const } : {}) })).filter((item) => item.amount !== 0 && Math.abs(item.amount) <= 1000000);
+  return value.slice(0, 12).map((item: any) => ({ type: ADJUSTMENT_TYPES.includes(String(item?.type)) ? String(item.type) : 'Other', amount: Math.round((Number(item?.amount) || 0) * 100) / 100, note: String(item?.note ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 60), ...(item?.source === 'incentive' ? { source: 'incentive' as const } : item?.source === 'finalpay-incentive' && item?.type === 'Incentive' && /^\d{4}-\d{2}$/.test(String(item?.claimMonth)) ? { source: 'finalpay-incentive' as const, claimMonth: String(item.claimMonth) } : {}) })).filter((item) => item.amount !== 0 && Math.abs(item.amount) <= 1000000);
 }
 // `slip` is the row of hr_payslips (year, month, result, inputs); `me` the person's HR record (PAYSLIP_STAFF).
 export async function payslipSheet(db: any, id: string, slip: any, me: any) {

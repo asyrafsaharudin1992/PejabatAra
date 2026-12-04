@@ -12,7 +12,7 @@ import { codesOf, INCENTIVE_CODES, INCENTIVE_GROUPS } from '../src/lib/incentive
 import { hrCalendarAction } from './_hr-calendar.js';
 import { newCode } from '../src/lib/shiftCodes.js';
 import { payslipLeave, unpaidByDate } from './_leave-summary.js';
-import { ADJUSTMENT_TYPES, calculatePayslip, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay, payslipHeld } from '../src/lib/payrollRun.js';
+import { ADJUSTMENT_TYPES, calculatePayslip, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay, payslipHeld, leaverClaimMonths, incentiveStillDue } from '../src/lib/payrollRun.js';
 import { epcbFile, epfFormA, socsoFile } from '../src/lib/payrollFiles.js';
 import { fluFormHr, fluFormOpen } from './_staff-forms.js';
 import { pdfFormHrAction } from './_pdf-forms.js';
@@ -565,6 +565,32 @@ async function incentiveSummaryData(db: any, month: string) {
   return { month, rows, sotmUnmatched: sotm.unmatched };
 }
 
+// Incentive of a claim month already paid on a locked payslip (a leaver's final pay), by staff member. `except` leaves one payslip month out.
+async function incentiveOnPayslips(db: any, claimMonth: string, except?: { year: number; month: number }) {
+  const { data, error } = await db.from('hr_payslips').select('employee_id,year,month,adjustments:inputs->adjustments').eq('status', 'locked').contains('inputs', { adjustments: [{ source: 'finalpay-incentive', claimMonth }] }).limit(1000);
+  if (error) throw error;
+  const sums = new Map<string, number>();
+  for (const row of data || []) {
+    if (except && row.year === except.year && row.month === except.month) continue;
+    for (const item of row.adjustments || []) if (item?.source === 'finalpay-incentive' && item.claimMonth === claimMonth) sums.set(row.employee_id, Math.round(((sums.get(row.employee_id) || 0) + Number(item.amount || 0)) * 100) / 100);
+  }
+  return sums;
+}
+// The summary with each person's Nett Payment reduced by what their payslip already paid: what the incentive run still has to pay.
+async function incentiveRunData(db: any, month: string) {
+  const [data, paid] = await Promise.all([incentiveSummaryData(db, month), incentiveOnPayslips(db, month)]);
+  return { ...data, rows: data.rows.map((row: any) => ({ ...row, inFinalPay: paid.get(row.id) || 0, nett: incentiveStillDue(row.nett, paid.get(row.id) || 0) })) };
+}
+// What one person can still be paid for a claim month on a payslip: nothing once the incentive run has marked it as paid.
+async function incentiveForPayslip(db: any, employeeId: string, claimMonth: string, payslip: { year: number; month: number }) {
+  const { data: marked, error } = await db.from('hr_incentive_pay').select('employee_id').eq('employee_id', employeeId).eq('claim_month', claimMonth).limit(1);
+  if (error) throw error;
+  if (marked?.length) return { claimMonth, amount: 0, alreadyPaid: true };
+  const [data, paid] = await Promise.all([incentiveSummaryData(db, claimMonth), incentiveOnPayslips(db, claimMonth, payslip)]);
+  const row: any = data.rows.find((item: any) => item.id === employeeId);
+  return { claimMonth, amount: incentiveStillDue(row?.nett || 0, paid.get(employeeId) || 0), alreadyPaid: false };
+}
+
 // Writes the employment history lines of a profile change. The profile is already saved, so a problem here never fails the save.
 async function keepHistory(db: any, employeeId: string, lines: CareerLine[]) {
   if (!lines.length) return;
@@ -1019,8 +1045,9 @@ export async function hrHandler(req: any, res: any) {
     // Incentive > Finance use: what each person is paid for the month (the Nett Payment of the summary), with the bank details, and the Maybank2U bulk file made from it.
     if (req.method === 'GET' && action === 'incentive_finance') {
       const month = text(req.query.month, 7);
-      const data = await incentiveSummaryData(db, month);
-      const ids = data.rows.filter((row: any) => row.nett > 0).map((row: any) => row.id);
+      const data = await incentiveRunData(db, month);
+      const listed = data.rows.filter((row: any) => row.nett > 0 || row.inFinalPay > 0);
+      const ids = listed.map((row: any) => row.id);
       const { data: banks } = ids.length ? await db.from('hr_employees').select('id,bank_name,bank_account,ic_no,passport_no').in('id', ids) : { data: [] as any[] };
       const bankOf = new Map((banks || []).map((row: any) => [row.id, row]));
       const [year, number] = month.split('-').map(Number);
@@ -1028,14 +1055,14 @@ export async function hrHandler(req: any, res: any) {
       // Who is already marked as paid (the rows staff see under their payslips).
       const { data: paidRows } = ids.length ? await db.from('hr_incentive_pay').select('employee_id,amount,paid_on').eq('claim_month', month).in('employee_id', ids) : { data: [] as any[] };
       const paidOf = new Map((paidRows || []).map((row: any) => [row.employee_id, row]));
-      return res.status(200).json({ month, paidOn, sotmUnmatched: data.sotmUnmatched, items: data.rows.filter((row: any) => row.nett > 0).map((row: any) => { const bank: any = bankOf.get(row.id) || {}; return { id: row.id, code: row.code, name: row.name, company: row.company, nett: row.nett, paid: paidOf.has(row.id) ? { amount: Number((paidOf.get(row.id) as any).amount), on: (paidOf.get(row.id) as any).paid_on } : null, bankName: bank.bank_name || '', bankAccount: bank.bank_account || '', hasId: Boolean(String(bank.ic_no || bank.passport_no || '').trim()) }; }) });
+      return res.status(200).json({ month, paidOn, sotmUnmatched: data.sotmUnmatched, items: listed.map((row: any) => { const bank: any = bankOf.get(row.id) || {}; return { id: row.id, code: row.code, name: row.name, company: row.company, nett: row.nett, inFinalPay: row.inFinalPay, paid: paidOf.has(row.id) ? { amount: Number((paidOf.get(row.id) as any).amount), on: (paidOf.get(row.id) as any).paid_on } : null, bankName: bank.bank_name || '', bankAccount: bank.bank_account || '', hasId: Boolean(String(bank.ic_no || bank.passport_no || '').trim()) }; }) });
     }
     // Mark the month's incentive as paid: staff then see it under My payslips. The amount is the Nett Payment of the summary at this moment; a person already marked is left alone.
     if (req.method === 'POST' && (action === 'incentive_mark_paid' || action === 'incentive_unmark_paid')) {
       if (profile.role !== 'super_admin' && !access.includes('hr') && !access.includes('finance')) throw fail(403, 'Access restricted.');
       const month = text(body.month, 7), paidOn = text(body.paidOn, 10);
       if (!/^\d{4}-\d{2}$/.test(month) || !isDate(paidOn)) throw fail(400, 'Choose the month and the date paid.');
-      const data = await incentiveSummaryData(db, month);
+      const data = await incentiveRunData(db, month);
       const due = data.rows.filter((row: any) => row.nett > 0);
       if (action === 'incentive_unmark_paid') {
         const { error } = await db.from('hr_incentive_pay').delete().eq('claim_month', month).in('employee_id', due.map((row: any) => row.id));
@@ -1052,7 +1079,7 @@ export async function hrHandler(req: any, res: any) {
     if (req.method === 'GET' && action === 'incentive_bank') {
       const month = text(req.query.month, 7), company = text(req.query.company, 2).toUpperCase(), valueDate = text(req.query.valueDate, 10);
       if (!['KJ', 'SK'].includes(company) || !isDate(valueDate)) throw fail(400, 'Choose the month, the company and the value date.');
-      const data = await incentiveSummaryData(db, month);
+      const data = await incentiveRunData(db, month);
       const made = await buildMaybank(db, data.rows.filter((row: any) => row.company === company && row.nett > 0).map((row: any) => ({ employee_id: row.id, net: row.nett })), company, valueDate);
       return res.status(200).json({ file: `MaybankIncentive_${company}_${month}.csv`, csv: made.csv, count: made.count, total: made.total, problems: made.problems });
     }
@@ -2307,6 +2334,13 @@ export async function hrHandler(req: any, res: any) {
         if (finalPay && !member.earlierLocked) throw fail(409, 'An earlier month is not locked yet, so the PCB is not final. Lock the earlier month first.');
         const num = (value: unknown) => Math.round(Math.max(0, Number(value) || 0) * 100) / 100;
         const inputs: PayInputs = { ...NO_INPUTS, ot: num(item.inputs?.ot), restPh: num(item.inputs?.restPh), shiftAllowance: num(item.inputs?.shiftAllowance), unpaidLeave: num(item.inputs?.unpaidLeave), otherAllowance: num(item.inputs?.otherAllowance), otherDeduction: num(item.inputs?.otherDeduction), ot10: num(item.inputs?.ot10), ot15: num(item.inputs?.ot15), ot20: num(item.inputs?.ot20), ot30: num(item.inputs?.ot30), restDays: num(item.inputs?.restDays), phDays: num(item.inputs?.phDays), unpaidDays: num(item.inputs?.unpaidDays), annualLeaveDeduction: num(item.inputs?.annualLeaveDeduction), adjustments: cleanAdjustments(item.inputs?.adjustments) };
+        // Incentive put on the payslip is checked again at locking, so it cannot also have gone out with the incentive run.
+        if (lock) for (const claimMonth of [...new Set((inputs.adjustments || []).filter((line) => line.source === 'finalpay-incentive').map((line) => line.claimMonth as string))]) {
+          const open = await incentiveForPayslip(db, member.id, claimMonth, { year, month });
+          const asked = (inputs.adjustments || []).filter((line) => line.source === 'finalpay-incentive' && line.claimMonth === claimMonth).reduce((sum, line) => sum + line.amount, 0);
+          if (open.alreadyPaid) throw fail(409, `The ${claimMonth} incentive of ${member.fullName} is already marked as paid in Incentive > Finance use. Remove that line.`);
+          if (Math.round(asked * 100) > Math.round(open.amount * 100)) throw fail(409, `The ${claimMonth} incentive of ${member.fullName} no longer matches the Incentive summary. Press Get incentive again, then Update.`);
+        }
         const result = calculatePayslip({ basicSalary: member.basicSalary, fixedAllowances: member.fixedAllowances, maritalStatus: member.maritalStatus, spouseWorking: member.spouseWorking, children: member.children, settings: member.settings, joinDate: member.joinDate, resignDate: member.resignDate, salaryChanges: member.salaryChanges, workDays: member.workDays }, inputs, member.ytd, year, month);
         // Locking keeps the leave summary of that moment on the payslip, so the balance shown later is the one at the end of the pay period.
         const saved: any = lock ? { ...result, leave: await payslipLeave(db, member.id, year, month), ...(finalPay ? { finalPay: { lastDay: member.resignDate, lockedAt: now } } : {}) } : result;
@@ -2347,6 +2381,22 @@ export async function hrHandler(req: any, res: any) {
       if (error) throw error;
       await db.from('hr_audit').insert(slips.map((row: any) => ({ employee_id: row.employee_id, action: 'update', changes: { payroll_unlocked: `${MONTHS[month - 1].toUpperCase()} ${year}${only ? ' (final pay)' : ''}`, reason, by: text((user as any)?.email, 120) }, changed_by: user.id })));
       return res.status(200).json({ unlocked: slips.length });
+    }
+
+    // The approved incentive of someone who left, to put on their final pay (the Nett Payment of the Incentive summary).
+    if (req.method === 'GET' && action === 'payroll_leaver_incentive') {
+      const year = Math.round(Number(req.query.year)), month = Math.round(Number(req.query.month)), id = text(req.query.employeeId, 60);
+      if (!(year >= 2026 && year <= 2100) || !(month >= 1 && month <= 12) || !/^[0-9a-f-]{36}$/i.test(id)) throw fail(400, 'Choose a staff member and a month.');
+      const { data: me, error } = await db.from('hr_employees').select('assessment_staff_id,resign_date').eq('id', id).maybeSingle();
+      if (error) throw error;
+      if (!me || !leftInPeriod(me.resign_date, year, month)) throw fail(400, 'This is only for staff whose last day is inside this pay period.');
+      const months = leaverClaimMonths(me.resign_date, todayMY());
+      const items = [];
+      for (const claimMonth of months) items.push(await incentiveForPayslip(db, id, claimMonth, { year, month }));
+      // Claims that are not in the figure yet: not sent to HR, or with entries nobody has decided.
+      const { data: claims } = months.length && me.assessment_staff_id ? await db.from('incentive_claims').select('month,entries,hr_submitted_at').eq('staff_id', me.assessment_staff_id).in('month', months).limit(50) : { data: [] as any[] };
+      const waiting = (claims || []).reduce((sum: number, row: any) => sum + (Array.isArray(row.entries) ? row.entries : []).filter((entry: any) => !row.hr_submitted_at || !['approved', 'rejected'].includes(entry?.review)).length, 0);
+      return res.status(200).json({ items, waiting });
     }
 
     // A locked final pay is shown to the staff member only after HR publishes it. Unlocking it hides it again (locking writes a new result).
