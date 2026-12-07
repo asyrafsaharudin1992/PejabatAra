@@ -90,6 +90,13 @@ export const restPhPay = (salary: number, restDays: number, phDays: number) => m
 const flag = (settings: PayStaff['settings'], key: string, fallback: boolean) => typeof settings[key] === 'boolean' ? settings[key] as boolean : fallback;
 
 // A child counts for PCB relief when under 18 on 31 December of the pay year, or still studying.
+// A locked slip that was worked out again (November 2026, payslip 2) keeps what was paid and what it should have been. The Payroll summary and the
+// files for KWSP, PERKESO / EIS and ePCB follow the second; the bank file and the payslip 1 view keep what was paid.
+export function withRecalculation<T extends object>(out: T, saved?: { status?: string; result?: unknown } | null): T {
+  const again = saved?.status === 'locked' ? (saved.result as { recalculated?: object } | undefined)?.recalculated : undefined;
+  return again ? { ...out, ...again } : out;
+}
+
 export function childrenForRelief(children: PayChild[], year: number) {
   return children.filter((child) => child.studying || (child.dateOfBirth && Number(child.dateOfBirth.slice(0, 4)) > year - 18)).length;
 }

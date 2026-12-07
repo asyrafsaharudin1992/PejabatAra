@@ -10,7 +10,7 @@ import { PrintMenu } from './PrintMenu';
 import { printPdfBlob } from './lib/savePdf';
 import { payrollSummaryPdf } from './lib/payrollSummaryPdf';
 import { pdfPageImages } from './lib/pdfPages';
-import { adjustmentTotals, calculatePayslip, NO_INPUTS, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
+import { adjustmentTotals, calculatePayslip, NO_INPUTS, type PayInputs, type PayStaff, type PayYtd, withRecalculation } from './lib/payrollRun';
 
 // Reports > Payroll Summary: the month's pay for everyone in Infotech's layout (Monthly Payroll Summary Detailed), one page for each company, shown on the page.
 // Choose a payroll period or a month at the top; Print and Download (PDF or CSV) are beside it. The amounts stay hidden until Show amounts is pressed.
@@ -35,7 +35,7 @@ export function HRPayrollSummaryReport({ onError }: { onError: (message: string)
     const locked = member.payslip?.status === 'locked' && member.payslip.result;
     const inputs = member.payslip?.inputs || NO_INPUTS;
     const out = locked ? { ...calculatePayslip(member, NO_INPUTS, member.ytd, year, month), ...(member.payslip!.result as object) } : calculatePayslip(member, { ...NO_INPUTS, ...inputs }, member.ytd, year, month);
-    return { member, inputs: { ...NO_INPUTS, ...inputs }, out: out as ReturnType<typeof calculatePayslip> };
+    return { member, inputs: { ...NO_INPUTS, ...inputs }, out: withRecalculation(out as ReturnType<typeof calculatePayslip>, member.payslip) };
   }), [staff]);
   useEffect(() => {
     setPages(null); setBlob(null);

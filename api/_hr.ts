@@ -2482,7 +2482,8 @@ export async function hrHandler(req: any, res: any) {
       const ids = (slips || []).map((row: any) => row.employee_id);
       const { data: people, error: peopleError } = ids.length ? await db.from('hr_employees').select('id,employee_code,full_name,ic_no,epf_no,tax_no,payroll_settings').in('id', ids).eq('company', company) : { data: [], error: null };
       if (peopleError) throw peopleError;
-      const slipOf = new Map((slips || []).map((row: any) => [row.employee_id, row.result || {}]));
+      // A slip worked out again (November 2026, payslip 2) is filed at the second figures: the contributions are paid on what the wage should have been.
+      const slipOf = new Map((slips || []).map((row: any) => [row.employee_id, row.result?.recalculated ? { ...row.result, ...row.result.recalculated, recalculated: undefined } : row.result || {}]));
       const problems: string[] = [];
       const name = (person: any) => String(person.full_name || '').toUpperCase();
       // Infotech's "Employee EPF Name" (for example BT for BINTI) goes in the KWSP, PERKESO and ePCB files when it differs from the full name.
