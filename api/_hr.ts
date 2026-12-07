@@ -2467,7 +2467,9 @@ export async function hrHandler(req: any, res: any) {
       const only = incentiveRun ? '' : text(req.query.employeeId, 60);
       const paying = (slips || []).filter((row: any) => only ? row.employee_id === only && row.status === 'locked' && isFinalPay(row.result) : !isFinalPay(row.result));
       if (only && !paying.length) throw fail(400, 'Lock the final pay first.');
-      const made = await buildMaybank(db, paying.map((row: any) => ({ employee_id: row.employee_id, net: Number(row.result?.net || 0) })), company, valueDate);
+      // slip=2 makes the file at the worked-out-again figures (November 2026); the default is what was paid.
+      const again = text(req.query.slip, 1) === '2';
+      const made = await buildMaybank(db, paying.map((row: any) => ({ employee_id: row.employee_id, net: Number((again ? slipFigures(row.result) : row.result)?.net || 0) })), company, valueDate);
       if (only && !made.count) throw fail(400, made.problems.join('; ') || 'This staff member is not in that company.');
       return res.status(200).json({ file: `${incentiveRun ? 'MaybankInc' : only ? 'MaybankFinal' : 'MaybankSal'}_${company}_${year}-${String(month).padStart(2, '0')}${only ? `_${valueDate.slice(8, 10)}` : ''}.csv`, csv: made.csv, count: made.count, total: made.total, problems: made.problems, finalPaid: only ? 0 : (slips || []).length - paying.length });
     }
@@ -2487,7 +2489,9 @@ export async function hrHandler(req: any, res: any) {
       const { data: people, error: peopleError } = ids.length ? await db.from('hr_employees').select('id,employee_code,full_name,ic_no,epf_no,tax_no,payroll_settings').in('id', ids).eq('company', company) : { data: [], error: null };
       if (peopleError) throw peopleError;
       // A slip worked out again (November 2026, payslip 2) is filed at the second figures: the contributions are paid on what the wage should have been.
-      const slipOf = new Map((slips || []).map((row: any) => [row.employee_id, slipFigures(row.result) || {}]));
+      // slip=1 files what was paid; the default (and slip=2) files the worked-out-again figures.
+      const asPaid = text(req.query.slip, 1) === '1';
+      const slipOf = new Map((slips || []).map((row: any) => [row.employee_id, (asPaid ? row.result : slipFigures(row.result)) || {}]));
       const problems: string[] = [];
       const name = (person: any) => String(person.full_name || '').toUpperCase();
       // Infotech's "Employee EPF Name" (for example BT for BINTI) goes in the KWSP, PERKESO and ePCB files when it differs from the full name.

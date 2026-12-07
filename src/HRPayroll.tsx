@@ -18,6 +18,7 @@ import { HRPayrollCompare } from './HRPayrollCompare';
 import { HRPayslips } from './HRPayslips';
 import { MaybankPreview } from './HRIncentiveFinance';
 import { previewStatutory, type FilePreview } from './lib/payrollFilePreview';
+import { SlipChoice, type SlipNo } from './SlipChoice';
 import { adjustmentTotals, calculatePayslip, NO_INPUTS, payPeriod, type PayInputs, type PayStaff, type PayYtd, isFinalPay, withRecalculation } from './lib/payrollRun';
 
 // Payroll room, built a piece at a time: it replaces Infotech's Info-Pay from the November 2026 pay run.
@@ -60,6 +61,7 @@ const shortName = (full: string) => { const words = full.trim().split(/\s+/); co
 const fmt = (value: number) => value.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function PayRun({ onError }: { onError: (message: string) => void }) {
+  const [slip, setSlip] = useState<SlipNo>('2');   // the summary report, PDF and CSV: payslip 2 (worked out again) or payslip 1 (as paid)
   const [year] = useState(2026);
   const [month, setMonth] = useState(11);
   const [allStaff, setStaff] = useState<RunStaff[] | null>(null);
@@ -105,7 +107,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
   };
   // The same month as a printable report in Infotech's layout (Monthly PayRoll Summary Detailed Report), one page for each company.
   const [preview, setPreview] = useState<{ pages: string[]; blob: Blob } | null>(null);
-  const makeSummary = () => payrollSummaryPdf(rows.filter(({ member, out }) => (member.payslip || member.company) && out).map(({ member, out }) => ({ code: member.employeeCode, name: member.fullName, company: member.company, basicSalary: member.basicSalary, inputs: inputs[member.id] || NO_INPUTS, out: withRecalculation(out, member.payslip) as any })), year, month);
+  const makeSummary = () => payrollSummaryPdf(rows.filter(({ member, out }) => (member.payslip || member.company) && out).map(({ member, out }) => ({ code: member.employeeCode, name: member.fullName, company: member.company, basicSalary: member.basicSalary, inputs: inputs[member.id] || NO_INPUTS, out: withRecalculation(out, member.payslip, slip === '2') as any })), year, month);
   const summaryPdf = async () => {
     setNote('');
     try { downloadBlob([await makeSummary()], `Payroll Summary ${MONTH_NAMES[month - 1]} ${year}.pdf`, 'application/pdf'); }
@@ -144,7 +146,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
   const summary = () => {
     const head = ['Code', 'Name', 'Company', 'Basic', 'OT', 'Rest/PH', 'Allowances', 'Gross', 'KWSP employee', 'KWSP employer', 'PERKESO employee', 'PERKESO employer', 'EIS employee', 'EIS employer', 'SKBBK', 'HRDF', 'PCB', 'Total deductions', 'Net'];
     const cell = (value: string | number) => { const raw = typeof value === 'string' && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value); return /[",\n']/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw; };
-    const lines = rows.filter(({ member }) => member.payslip || member.company).map(({ member, out: paid }) => { const out = withRecalculation(paid, member.payslip); return [member.employeeCode, member.fullName, member.company, out.basic, out.ot, out.restPh, Math.round((out.allowances.reduce((sum, item) => sum + item.amount, 0) + ((inputs[member.id] || NO_INPUTS).otherAllowance || 0) + adjustmentTotals((inputs[member.id] || NO_INPUTS).adjustments).add) * 100) / 100, out.gross, out.kwspEmployee, out.kwspEmployer, out.socsoEmployee, out.socsoEmployer, out.eisEmployee, out.eisEmployer, out.skbbk, out.hrdf, out.pcb, out.deductions, out.net]; });
+    const lines = rows.filter(({ member }) => member.payslip || member.company).map(({ member, out: paid }) => { const out = withRecalculation(paid, member.payslip, slip === '2'); return [member.employeeCode, member.fullName, member.company, out.basic, out.ot, out.restPh, Math.round((out.allowances.reduce((sum, item) => sum + item.amount, 0) + ((inputs[member.id] || NO_INPUTS).otherAllowance || 0) + adjustmentTotals((inputs[member.id] || NO_INPUTS).adjustments).add) * 100) / 100, out.gross, out.kwspEmployee, out.kwspEmployer, out.socsoEmployee, out.socsoEmployer, out.eisEmployee, out.eisEmployer, out.skbbk, out.hrdf, out.pcb, out.deductions, out.net]; });
     downloadBlob([[head, ...lines].map((row) => row.map(cell).join(',')).join('\r\n')], `PayrollSummary_${year}-${String(month).padStart(2, '0')}.csv`, 'text/csv');
   };
   const cell = (value: number) => show ? fmt(value) : '••••';
@@ -179,6 +181,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
         <button type="button" disabled={Boolean(busy) || locked} onClick={fillOt} title="Fills the OT hour columns from OT approved in Attendance, and the Unpaid days from approved unpaid leave, for this pay period" className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-bold text-[#0b587b] hover:bg-slate-50 disabled:opacity-50">Fill OT and unpaid leave</button>
         <button type="button" disabled={Boolean(busy) || locked} onClick={() => void save(false)} className="rounded-xl bg-[#0b587b] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0a4c6a] disabled:opacity-50">{busy === 'save' ? 'Saving…' : 'Save draft'}</button>
         <button type="button" disabled={Boolean(busy) || locked || blocked || comparison} onClick={() => { if (window.confirm(`Lock ${MONTH_NAMES[month - 1]} ${year}? A locked month cannot be changed and feeds the next month's PCB.`)) void save(true); }} className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-5 py-2.5 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50"><Lock className="h-4 w-4" />{busy === 'lock' ? 'Locking…' : 'Lock month'}</button>
+        <SlipChoice value={slip} onChange={setSlip} label="Summary figures" className="h-9 rounded-xl border border-slate-200 bg-white px-2 text-sm font-semibold" />
         <PrintMenu label="Print / Save" disabled={!show} onPdf={summaryPdf} onPrint={() => void makeSummary().then(printPdfBlob).catch((cause) => onError(cause instanceof Error ? cause.message : 'Unable to print.'))} onCsv={summary} onError={onError} className="h-9 px-3" />
         <button type="button" onClick={() => void openPreview()} disabled={!show} title={show ? 'See the summary on screen' : 'Press Show amounts first'} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-[#0b587b] hover:bg-slate-50 disabled:opacity-40"><Eye className="h-4 w-4" />Preview summary</button>
         {locked && month > doneMonth && !unlocking && <button type="button" disabled={Boolean(busy)} onClick={() => { setUnlocking(true); setReason(''); }} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50">Unlock month</button>}
@@ -241,6 +244,8 @@ function PayrollFinance({ onError }: { onError: (message: string) => void }) {
   const [month, setMonth] = useState(11);
   const [company, setCompany] = useState<'KJ' | 'SK'>('KJ');
   const [valueDate, setValueDate] = useState(`2026-11-26`);
+  const [bankSlip, setBankSlip] = useState<SlipNo>('1');   // Maybank: what was paid, unless HR asks for the worked-out-again figures
+  const [fileSlip, setFileSlip] = useState<SlipNo>('2');   // KWSP, PERKESO / EIS, ePCB: the worked-out-again figures, unless HR asks for what was paid
   const [have, setHave] = useState<Record<string, number> | null>(null);
   const [busy, setBusy] = useState(false), [note, setNote] = useState('');
   const [preview, setPreview] = useState<{ company: string; file: string; csv: string; count: number; total: number; problems: string[] } | null>(null);
@@ -254,7 +259,7 @@ function PayrollFinance({ onError }: { onError: (message: string) => void }) {
     return () => { live = false; };
   }, [month]);
   const ready = (have?.[company] || 0) > 0;
-  const urlOf = (kind: FileKind) => kind === 'bank' ? `${API}&action=payroll_bank&year=${year}&month=${month}&company=${company}&valueDate=${valueDate}` : `${API}&action=payroll_file&kind=${kind}&year=${year}&month=${month}&company=${company}`;
+  const urlOf = (kind: FileKind) => kind === 'bank' ? `${API}&action=payroll_bank&year=${year}&month=${month}&company=${company}&valueDate=${valueDate}&slip=${bankSlip}` : `${API}&action=payroll_file&kind=${kind}&year=${year}&month=${month}&company=${company}&slip=${fileSlip}`;
   const download = async (kind: FileKind) => {
     setBusy(true); setNote('');
     try {
@@ -279,6 +284,8 @@ function PayrollFinance({ onError }: { onError: (message: string) => void }) {
       <div className="mr-auto"><h3 className="text-lg font-semibold">Finance use</h3><p className="text-sm text-slate-500">The Maybank salary file and the KWSP, PERKESO / EIS and ePCB files of a month, for one company at a time. They are made from the <strong>saved</strong> payslips: save the draft in Pay run first.</p></div>
       <PeriodPicker onChange={(period) => setMonth(Number(period.to.slice(5, 7)))} />
       <select aria-label="Company" value={company} onChange={(event) => setCompany(event.target.value as 'KJ' | 'SK')} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold"><option value="KJ">KJ · Kajang</option><option value="SK">SK · Seri Kembangan</option></select>
+      <SlipChoice value={bankSlip} onChange={setBankSlip} label="Maybank figures" />
+      <SlipChoice value={fileSlip} onChange={setFileSlip} label="KWSP / PERKESO / ePCB figures" />
       <label className="text-xs font-semibold text-slate-500">Maybank value date<input type="date" value={valueDate} onChange={(event) => setValueDate(event.target.value)} className="mt-1 block h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800" /></label>
     </div>
     {have && !ready && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">No saved payslips for {company} in {MONTH_NAMES[month - 1]} {year} yet. Press Save draft in Pay run, then come back.</p>}

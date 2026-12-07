@@ -4,6 +4,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { card } from './AssessmentStaff';
 import { officeFetch } from './lib/officeApi';
 import { downloadBlob } from './lib/downloadBlob';
+import { SlipChoice, type SlipNo } from './SlipChoice';
 import { PeriodPicker, type Period } from './PeriodPicker';
 import { PrintMenu } from './PrintMenu';
 import { previewStatutory, type FilePreview } from './lib/payrollFilePreview';
@@ -25,6 +26,7 @@ export function HRPayrollFilesReport({ kind, onError }: { kind: FileKind; onErro
   const [period, setPeriod] = useState<Period | null>(null);
   const [company, setCompany] = useState<'KJ' | 'SK'>(bulk.active && bulk.company ? bulk.company : 'KJ');
   const [valueDate, setValueDate] = useState('');
+  const [slip, setSlip] = useState<SlipNo>(kind === 'bank' ? '1' : '2');   // the bank file defaults to what was paid; the statutory files to the worked-out-again figures
   const [show, setShow] = useState(false);
   const [bank, setBank] = useState<Bank | null>(null);
   const [files, setFiles] = useState<Partial<Record<'epf' | 'socso' | 'epcb', Statutory>>>({});
@@ -37,13 +39,13 @@ export function HRPayrollFilesReport({ kind, onError }: { kind: FileKind; onErro
     let live = true; setLoading(true); setMessage(''); setBank(null); setFiles({});
     const get = async (url: string) => { const data = await (await officeFetch(url)).json(); if (data.error) throw new Error(data.error); return data; };
     const key = `${API}&year=${year}&month=${month}&company=${company}`;
-    get(kind === 'bank' ? `${key}&action=payroll_bank&valueDate=${valueDate}` : `${key}&action=payroll_file&kind=${kind}`).then((data) => {
+    get(kind === 'bank' ? `${key}&action=payroll_bank&valueDate=${valueDate}&slip=${slip}` : `${key}&action=payroll_file&kind=${kind}&slip=${slip}`).then((data) => {
       if (!live) return;
       if (kind === 'bank') setBank({ file: data.file, csv: data.csv, count: data.count, total: data.total, problems: data.problems || [] });
       else setFiles({ [kind]: { file: data.file, content: data.content, data: previewStatutory(kind, data.content), problems: data.problems || [] } });
     }).catch((cause: Error) => { if (live) setMessage(`No ${TITLE[kind]} for ${company} in ${MONTHS[month - 1]} ${year}: ${cause.message || 'no saved payslips yet'}. Press Save draft in Pay run, then come back.`); }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [period?.to, company, valueDate, kind]);
+  }, [period?.to, company, valueDate, kind, slip]);
   const lines = bank ? csvRows(bank.csv) : [];
   const split = lines.findIndex((cells) => cells[0] === 'Beneficiary Name');
   const head = lines.slice(0, split).filter((cells) => cells[0]), table = lines.slice(split + 1).filter((cells) => cells[0]);
@@ -61,6 +63,7 @@ export function HRPayrollFilesReport({ kind, onError }: { kind: FileKind; onErro
       <div className="min-w-[200px] flex-1"><h2 className="text-lg font-semibold">{TITLE[kind]}</h2><p className="text-sm text-slate-500">Made from the saved payslips, for one company. Open the downloaded file in Notepad and compare it with Infotech's before you upload it.</p></div>
       <PeriodPicker onChange={setPeriod} />
       <label className="text-xs font-bold text-slate-600">Company<select aria-label="Company" value={company} onChange={(event) => setCompany(event.target.value as 'KJ' | 'SK')} className={field}><option value="KJ">KJ · Kajang</option><option value="SK">SK · Seri Kembangan</option></select></label>
+      <SlipChoice value={slip} onChange={setSlip} className={`${field.replace('mt-1 block ', '')} font-normal`} />
       {kind === 'bank' && <label className="text-xs font-bold text-slate-600">Maybank value date<input type="date" value={valueDate} onChange={(event) => setValueDate(event.target.value)} className={`${field} font-normal`} /></label>}
       <button type="button" onClick={() => setShow(!show)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b]">{show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}{kind === 'bank' ? (show ? 'Hide account numbers' : 'Show account numbers') : (show ? 'Hide IC and tax numbers' : 'Show IC and tax numbers')}</button>
       <PrintMenu onPrint={() => window.print()} items={items} disabled={!has} onError={onError} />

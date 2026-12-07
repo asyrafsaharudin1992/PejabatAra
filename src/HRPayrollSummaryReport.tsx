@@ -10,6 +10,7 @@ import { PrintMenu } from './PrintMenu';
 import { printPdfBlob } from './lib/savePdf';
 import { payrollSummaryPdf } from './lib/payrollSummaryPdf';
 import { pdfPageImages } from './lib/pdfPages';
+import { SlipChoice, type SlipNo } from './SlipChoice';
 import { adjustmentTotals, calculatePayslip, NO_INPUTS, type PayInputs, type PayStaff, type PayYtd, withRecalculation } from './lib/payrollRun';
 
 // Reports > Payroll Summary: the month's pay for everyone in Infotech's layout (Monthly Payroll Summary Detailed), one page for each company, shown on the page.
@@ -18,6 +19,7 @@ type Member = PayStaff & { id: string; company: string; employeeCode: string; fu
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 export function HRPayrollSummaryReport({ onError }: { onError: (message: string) => void }) {
+  const [slip, setSlip] = useState<SlipNo>('2');
   const [period, setPeriod] = useState<Period | null>(null);
   const [staff, setStaff] = useState<Member[] | null>(null);
   const [show, setShow] = useState(bulk.active);
@@ -35,8 +37,8 @@ export function HRPayrollSummaryReport({ onError }: { onError: (message: string)
     const locked = member.payslip?.status === 'locked' && member.payslip.result;
     const inputs = member.payslip?.inputs || NO_INPUTS;
     const out = locked ? { ...calculatePayslip(member, NO_INPUTS, member.ytd, year, month), ...(member.payslip!.result as object) } : calculatePayslip(member, { ...NO_INPUTS, ...inputs }, member.ytd, year, month);
-    return { member, inputs: { ...NO_INPUTS, ...inputs }, out: withRecalculation(out as ReturnType<typeof calculatePayslip>, member.payslip) };
-  }), [staff]);
+    return { member, inputs: { ...NO_INPUTS, ...inputs }, out: withRecalculation(out as ReturnType<typeof calculatePayslip>, member.payslip, slip === '2') };
+  }), [staff, slip]);
   useEffect(() => {
     setPages(null); setBlob(null);
     if (!show || !rows.length) return;
@@ -56,6 +58,7 @@ export function HRPayrollSummaryReport({ onError }: { onError: (message: string)
     <section className={`${card} flex flex-wrap items-end gap-3 print:hidden`}>
       <div className="min-w-[200px] flex-1"><h2 className="text-lg font-semibold">Payroll Summary</h2><p className="text-sm text-slate-500">Everyone's pay for the payroll period or month, KJ and SK on their own pages. Press Show amounts to see it.</p></div>
       <PeriodPicker onChange={setPeriod} />
+      <SlipChoice value={slip} onChange={setSlip} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm" />
       <button type="button" onClick={() => setShow(!show)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b]">{show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}{show ? 'Hide amounts' : 'Show amounts'}</button>
       <PrintMenu onPrint={() => blob && printPdfBlob(blob)} onPdf={() => blob && downloadBlob([blob], `${name}.pdf`, 'application/pdf')} onCsv={csv} disabled={!show || !blob} onError={onError} />
     </section>

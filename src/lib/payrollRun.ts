@@ -101,8 +101,8 @@ export function pcbInputOf(staff: PayStaff, ytd: PayYtd, taxable: number, kwspEm
 
 // A locked slip that was worked out again (November 2026, payslip 2) keeps what was paid and what it should have been. The Payroll summary and the
 // files for KWSP, PERKESO / EIS and ePCB follow the second; the bank file and the payslip 1 view keep what was paid.
-export function withRecalculation<T extends object>(out: T, saved?: { status?: string; result?: unknown } | null): T {
-  const again = saved?.status === 'locked' ? (saved.result as { recalculated?: object } | undefined)?.recalculated : undefined;
+export function withRecalculation<T extends object>(out: T, saved?: { status?: string; result?: unknown } | null, use = true): T {
+  const again = use && saved?.status === 'locked' ? (saved.result as { recalculated?: object } | undefined)?.recalculated : undefined;
   return again ? { ...out, ...again } : out;
 }
 
