@@ -33,7 +33,7 @@ function shrinkFace(image: HTMLImageElement) {
 type Past = { file: string; month: string; name: string; branch: string; url: string; full: string };
 // A small copy for the Past SOTM list (640 pixels wide, about 70 KB), so the list does not load every full picture.
 const thumbOf = (layer: HTMLCanvasElement) => { const small = document.createElement('canvas'); small.width = 640; small.height = Math.round((640 * layer.height) / layer.width); small.getContext('2d')?.drawImage(layer, 0, 0, small.width, small.height); return small.toDataURL('image/jpeg', 0.78); };
-const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = () => reject(new Error('Unable to read that picture.')); image.src = src; });
+const loadImage = (src: string) => new Promise<HTMLImageElement>((resolve, reject) => { const image = new Image(); image.crossOrigin = 'anonymous'; image.onload = () => resolve(image); image.onerror = () => reject(new Error('Unable to read that picture.')); image.src = src; });
 
 type Combo = { branch: string; name: string; face: string };
 // The poster for both branches together: shown after the second branch's poster is made, and saved under Past SOTM when it is downloaded or shared.
@@ -170,6 +170,7 @@ export function HRSotm({ onError }: { onError: (message: string) => void }) {
   const [filterBranch, setFilterBranch] = useState('');
   const [limit, setLimit] = useState(12);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const chosen = useRef('');
   const fail = (cause: unknown, fallback: string) => onError(cause instanceof Error ? cause.message : fallback);
   useEffect(() => {
     call('action=employees').then((result) => setPeople(((result.employees || []) as Person[]).filter((person) => person.status === 'Active'))).catch((cause) => { setPeople([]); fail(cause, 'Unable to load staff.'); });
@@ -180,11 +181,21 @@ export function HRSotm({ onError }: { onError: (message: string) => void }) {
   useEffect(() => setLimit(12), [pastKind, filterMonth, filterBranch]);
   useEffect(() => { if (canvas.current && tab === 'create') drawPoster(canvas.current, { name, branch, quote, month: monthLabel(month), photo, logo, zoom, moveX, moveY }); }, [tab, name, branch, quote, month, photo, logo, zoom, moveX, moveY]);
   const choose = async (id: string) => {
-    setPersonId(id); setNotice(''); setNewFace(null); setPhoto(null); setZoom(1); setMoveX(0); setMoveY(0);
+    chosen.current = id; setPersonId(id); setNotice(''); setNewFace(null); setPhoto(null); setZoom(1); setMoveX(0); setMoveY(0);
     const person = (people || []).find((item) => item.id === id);
     setName(person ? titleCase(person.fullName) : ''); setBranch(person?.branch || '');
     if (!id) return;
-    try { const result = await call(`action=sotm_face&employeeId=${encodeURIComponent(id)}`); if (result.face) { const image = await loadImage(result.face); setPhoto((current) => current || image); } } catch { /* no saved photo yet */ }
+    try { const result = await call(`action=sotm_face&employeeId=${encodeURIComponent(id)}`); if (result.face) { const image = await loadImage(result.face); setPhoto((current) => current || image); return; } } catch { /* no saved photo yet */ }
+    // No SOTM photo kept yet: the photo HR keeps for the organization chart (the same one the birthday poster uses), kept as this person's SOTM photo once the poster is downloaded or shared.
+    try {
+      const source = await call(`action=photo_source&employeeId=${encodeURIComponent(id)}`);
+      let url = source.url || '';
+      if (!url) url = (await call(`action=photo_urls&ids=${encodeURIComponent(id)}`)).urls?.[id] || '';
+      if (!url) return;
+      const small = shrinkFace(await loadImage(url)), image = await loadImage(small);
+      if (chosen.current !== id) return;
+      setPhoto((current) => current || image); setNewFace((current) => current || small);
+    } catch { /* no photo in the organization chart either */ }
   };
   const pickPhoto = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]; event.target.value = '';
