@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
-import { adjustmentTotals, backPay, calculatePayslip, payPeriod, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
+import { adjustmentTotals, backPay, calculatePayslip, payPeriod, pcbInputOf, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
+import { pcbWorking, taxBand } from './lib/payrollStatutory';
 import { allowanceType } from './lib/payrollAllowances';
 
 // The eye beside a contribution in Salary adjustment (as in Infotech's Contribution Details): the wage it was worked on, how that wage is made up,
@@ -26,9 +27,9 @@ export function contributionLines(kind: ContributionKind, person: Person, inputs
   const total = (list: { amount: number }[]) => cents(list.reduce((sum, item) => sum + item.amount, 0));
   const leaveCut = inputs.annualLeaveDeduction || 0, back = backPay(inputs.adjustments), extra = adjustmentTotals(inputs.adjustments).add;
   const age = ageAt(person.dateOfBirth, payPeriod(year, month).to), rate = typeof s.epfRate === 'number' ? s.epfRate : 11;
-  add('Nationality', (person.nationality || '—').toUpperCase());
   // The EPF table, line for line as Infotech's Contribution Details.
   if (kind === 'EPF') {
+    add('Nationality', (person.nationality || '—').toUpperCase());
     const local = /^malaysia/i.test(person.nationality || ''), employer = out.kwspWage <= 5000 ? 13 : 12;
     add('EPF Group', local && rate === 11 && Number(age) < 60 ? 'Group1 Phase1' : '—'); add('Age', age);
     add('Employee EPF %', rate.toFixed(2)); add('Employer EPF %', employer.toFixed(2));
@@ -43,31 +44,49 @@ export function contributionLines(kind: ContributionKind, person: Person, inputs
     add('Current Employee EPF Amount', out.kwspEmployee); add('Current Employer EPF Amount', out.kwspEmployer);
     return rows;
   }
-  add('Age', age);
   // The parts of a wage are listed only when they add up to the wage on the payslip.
   const wage = (label: string, saved: number, parts: [string, number][]) => {
     if (Math.abs(parts.reduce((sum, [, value]) => sum + value, 0) - saved) < 0.015) for (const [name, value] of parts) { if (value || name === parts[0][0]) add(name, value); }
     else add('Make-up of the wage', 'As saved on the payslip');
     add(label, saved);
   };
-  if (kind === 'SOCSO' || kind === 'EIS' || kind === 'SKBBK') {
-    const applies = kind === 'SOCSO' ? on('socsoEmployed', true) : kind === 'EIS' ? on('eis', true) : on('skbbk', false);
-    if (!applies) add(`${kind} for this staff`, 'Not applied (payroll settings on the profile)');
-    wage(`${kind} wages`, out.socsoWage, [['Gross wages', out.gross], ['(−) Allowances not counted', -total(fixed.filter((item) => !item.type?.perkeso))], ['(−) Additions not counted (not back pay)', -cents((inputs.otherAllowance || 0) + extra - back)], ['(−) Annual leave deduction', -leaveCut]]);
-    if (out.socsoWage > 200) { add('Wage ceiling', 6000); add('Middle of the RM100 wage band', Math.ceil(Math.min(out.socsoWage, 6000) / 100 - 1e-9) * 100 - 50); }
-    add('Rate on the band middle', kind === 'SOCSO' ? 'Employer 1.75%, employee 0.5%' : kind === 'EIS' ? '0.2% each' : 'Employee 0.75%');
-    if (kind === 'SKBBK') add('Employee SKBBK', out.skbbk);
-    else { add(`Employee ${kind}`, kind === 'SOCSO' ? out.socsoEmployee : out.eisEmployee); add(`Employer ${kind}`, kind === 'SOCSO' ? out.socsoEmployer : out.eisEmployer); }
+  const yesNo = (value: boolean) => value ? 'YES' : 'NO';
+  const socsoParts: [string, number][] = [['Gross wages', out.gross], ['(−) Allowances not counted', -total(fixed.filter((item) => !item.type?.perkeso))], ['(−) Additions not counted (not back pay)', -cents((inputs.otherAllowance || 0) + extra - back)], ['(−) Annual leave deduction', -leaveCut]];
+  if (kind === 'EIS') {
+    add('EIS Enabled', yesNo(on('eis', true))); add('Age', age);
+    wage('Salary Component (Total Salary − (Unpaid Days + Unpaid Hours) + OT + Allowance (EIS) + (Total Rest & PH Day))', out.socsoWage, socsoParts);
+    add('Current Period Employee Contribution', out.eisEmployee); add('Current Period Employer Contribution', out.eisEmployer);
+    // One pay period a month, so nothing was paid in earlier periods of the same month.
+    add('Total Employee Contribution (Current Period + Previous Periods Total)', out.eisEmployee); add('Total Employer Contribution (Current Period + Previous Periods Total)', out.eisEmployer);
+  } else if (kind === 'SOCSO' || kind === 'SKBBK') {
+    const label = `${kind} Wages (Total Salary + OT Amount + SOCSO Allowances + (Total Rest & PH Day) − (NPL Days + NPL Hours))`;
+    if (kind === 'SKBBK') add('SKBBK Enabled', yesNo(on('skbbk', false))); else add('SOCSO Enabled', yesNo(on('socsoEmployed', true)));
+    wage(label, out.socsoWage, socsoParts);
+    if (kind === 'SOCSO') add('SOCSO Capping Amount', Math.min(out.socsoWage, 6000));
+    add('SOCSO Category', Number(age) < 60 ? 'Employment Injury Scheme and Invalidity Scheme' : 'Employment Injury Scheme only (the amounts are not yet adjusted for age 60 and above)'); add('Age', age);
+    if (kind === 'SOCSO') {
+      add('Total Salary after unpaid leave', out.basic); add('Total OT Amount', out.ot); add('SOCSO Allowance Amount', total(fixed.filter((item) => item.type?.perkeso)));
+      add('Nation Code', /^malaysia/i.test(person.nationality || '') ? 'MAL' : (person.nationality || '—').toUpperCase());
+      add('Employee SOCSO Amount', out.socsoEmployee); add('Employer SOCSO Amount', out.socsoEmployer);
+    } else { add('SOCSO Allowance Amount', total(fixed.filter((item) => item.type?.perkeso))); add('Employee SKBBK Amount', out.skbbk); }
   } else if (kind === 'HRDF') {
-    if (!on('hrdf', false)) add('HRDF for this staff', 'Not applied (payroll settings on the profile)');
-    add('Basic salary after unpaid leave', out.basic); add('Rate (employer only)', '1%'); add('Employer HRDF', out.hrdf);
-  } else {
-    if (!on('pcbApplied', true) || !on('taxResident', true)) add('PCB for this staff', 'Not applied (payroll settings on the profile)');
-    add('Gross wages', out.gross); add('(−) Not taxed (incentive and exempt allowances)', -(out.nonTaxable || 0)); add('Taxable wages this month', cents(out.gross - (out.nonTaxable || 0)));
-    add('Wages earlier this year', person.ytd.wages); add('EPF relief used earlier (limit 4,000)', person.ytd.kwspRelief); add('EPF this month', out.kwspEmployee);
-    add('PCB paid earlier this year', person.ytd.pcbPaid); add('Zakat this year', person.ytd.zakatPaid); add('Months after this one', String(12 - month));
-    add('Marital status', person.maritalStatus || '—'); add('Spouse working', person.spouseWorking == null ? '—' : person.spouseWorking ? 'Yes' : 'No'); add('Children on the profile', String(person.children.length));
-    add('Projected chargeable income for the year', out.chargeable || 0); add('MTD/PCB this month', out.pcb);
+    add('HRDF Enabled', yesNo(on('hrdf', false))); add('Wages used for HRDF Calculation (basic salary after unpaid leave)', out.basic); add('HRDF Percentage', '1.00'); add('Employer HRDF Amount', out.hrdf);
+  } else if (kind === 'MTD/PCB') {
+    // Every figure of the LHDN formula for this month, from the same working that sets the PCB on the payslip.
+    const applied = on('pcbApplied', true) && on('taxResident', true), married = person.maritalStatus === 'Married';
+    const taxable = cents(out.gross - (out.nonTaxable || 0)), input = pcbInputOf(person, person.ytd, taxable, out.kwspEmployee, year, month), w = pcbWorking(input), band = taxBand(Math.max(0, w.chargeable));
+    const left = input.monthsLeft, k2 = left ? cents(w.k2Total / left) : 0, child = input.children || 0;
+    add('Resident', yesNo(on('taxResident', true))); add('Resident Type', 'Normal Remuneration');
+    add('Emp MTD Category Type', !married ? '1 (SINGLE)' : person.spouseWorking === false ? '2 (MARRIED AND NON-WORKING SPOUSE)' : '3 (MARRIED AND WORKING SPOUSE)');
+    if (!applied) add('PCB for this staff', 'Not applied (payroll settings on the profile)');
+    add('Qualified EPF Exemption', 4000); add('Balance Month', String(left)); add('Individual Rebate', input.individual ?? 9000); add('Spouse Rebate', input.spouse ?? 0); add('No of qualified child', String(child));
+    add('Eligible TP1 Total Deduction amount for this month', 0); add('Lp Current Month', 0);
+    add('Y Total accumulated Wages', input.earnedBefore); add('K Total Contributed KWSP (counted up to 4,000)', w.kBefore); add('Y1 Current Month Ordinary Wages', input.thisMonth); add('K1 Current Month Contributed KWSP', w.k1);
+    add('Y2 Estimate Following Month Ordinary Wages', left ? input.nextMonth : 0); add('K2 Estimate Remaining Qualified KWSP (per month)', k2); add('Yt Additional Remuneration', 0); add('Kt Estimated Remaining Qualified KWSP', 0);
+    add('N Balance Month', String(left)); add('D Individual Rebate', input.individual ?? 9000); add('S Spouse Rebate', input.spouse ?? 0); add('Q Qualified Child Rebate', input.perChild ?? 2000); add('C No of qualified Child', String(child));
+    add('Lp Accumulated Tax Relief', 0); add('Lp1 Current Month Tax Relief', 0); add('Z (Accumulated Zakat Contribution)', person.ytd.zakatPaid); add('X (PCB paid earlier this year)', person.ytd.pcbPaid);
+    add('Find (P)', w.chargeable); add('Rate (R)', band.r.toFixed(4)); add('First Charge (M)', band.m); add('Tax Rate (B)', band.b);
+    add('Net MTD', applied ? out.pcb : 0);
   }
   return rows;
 }
@@ -78,6 +97,32 @@ export function epfCalculation(out: Out, settings: Record<string, unknown>) {
   const step = out.kwspWage <= 5000 ? 20 : 100, band = Math.ceil(out.kwspWage / step - 1e-9) * step;
   const rate = typeof settings.epfRate === 'number' ? settings.epfRate : 11, employer = out.kwspWage <= 5000 ? 13 : 12;
   return [`Wages ${fmt(out.kwspWage)} falls in the RM${step} band up to ${fmt(band)}.`, `Employee: ${rate}% × ${fmt(band)} = ${fmt(band * rate / 100)}, rounded up to ${fmt(out.kwspEmployee)}.`, `Employer: ${employer}% × ${fmt(band)} = ${fmt(band * employer / 100)}, rounded up to ${fmt(out.kwspEmployer)}.`];
+}
+
+// The "Calculation" lines under the table for EIS, SOCSO, SKBBK, HRDF and PCB: what rate is applied to what, and how the amount shown comes out.
+export function contributionCalculation(kind: ContributionKind, person: Person, inputs: PayInputs, out: Out, year: number, month: number) {
+  const s = person.settings as Record<string, unknown>, on = (key: string, fallback: boolean) => typeof s[key] === 'boolean' ? s[key] as boolean : fallback;
+  if (kind === 'EPF') return epfCalculation(out, s);
+  if (kind === 'EIS' || kind === 'SOCSO' || kind === 'SKBBK') {
+    if (!(kind === 'EIS' ? on('eis', true) : kind === 'SOCSO' ? on('socsoEmployed', true) : on('skbbk', false)) || out.socsoWage <= 0) return [];
+    const counted = Math.min(out.socsoWage, 6000);
+    if (counted <= 200) return [`Wages ${fmt(out.socsoWage)} are in the lowest part of the official table, where each band has its own listed amount.`];
+    const middle = Math.ceil(counted / 100 - 1e-9) * 100 - 50;
+    const note = out.socsoWage > 6000 ? ` (wages above 6,000.00 count as 6,000.00)` : '';
+    if (kind === 'EIS') return [`Wages ${fmt(out.socsoWage)}${note} fall in the RM100 band whose middle is ${fmt(middle)}.`, `Employee: 0.2% × ${fmt(middle)} = ${fmt(middle * 0.002)}, taken as ${fmt(out.eisEmployee)}. Employer: the same, ${fmt(out.eisEmployer)}.`];
+    if (kind === 'SOCSO') return [`Wages ${fmt(out.socsoWage)}${note} fall in the RM100 band whose middle is ${fmt(middle)}.`, `Employee: 0.5% × ${fmt(middle)} = ${fmt(middle * 0.005)}, taken as ${fmt(out.socsoEmployee)}. Employer: 1.75% × ${fmt(middle)} = ${fmt(middle * 0.0175)}, taken as ${fmt(out.socsoEmployer)} (to the nearest 5 sen).`];
+    return [`Wages ${fmt(out.socsoWage)}${note} fall in the RM100 band whose middle is ${fmt(middle)}.`, `Employee: 0.75% × ${fmt(middle)} = ${fmt(middle * 0.0075)}, taken as ${fmt(out.skbbk)} (to the nearest 5 sen). The employer pays nothing.`];
+  }
+  if (kind === 'HRDF') return on('hrdf', false) ? [`Wages used for HRDF: ${fmt(out.basic)}.`, `HRDF Percentage: 1.00, include HRDF contribution: YES.`, `HRDF Amount = ${fmt(out.basic)} × 1.00 / 100 = ${fmt(out.hrdf)}, paid by the employer only.`] : [];
+  if (!on('pcbApplied', true) || !on('taxResident', true)) return [];
+  const taxable = cents(out.gross - (out.nonTaxable || 0)), input = pcbInputOf(person, person.ytd, taxable, out.kwspEmployee, year, month), w = pcbWorking(input), band = taxBand(Math.max(0, w.chargeable)), n = input.monthsLeft;
+  return [
+    'P = [∑(Y − K) + (Y1 − K1) + (Y2 − K2) × n + (Yt − Kt)] − [D + S + Q × C + (∑Lp + Lp1)]',
+    `P = [${fmt(input.earnedBefore - w.kBefore)} + ${fmt(input.thisMonth - w.k1)} + ${fmt(input.nextMonth * n - w.k2Total)} + 0.00] − ${fmt(w.relief)} = ${fmt(w.chargeable)}`,
+    'MTD = [(P − M) × R + B − (Z + X)] / (n + 1)',
+    `Tax on P = (${fmt(Math.max(0, w.chargeable))} − ${fmt(band.m)}) × ${band.r} + ${fmt(band.b)} = ${fmt((Math.max(0, w.chargeable) - band.m) * band.r + band.b)}${w.tax === 0 ? ', so the tax is 0.00' : ''}`,
+    `MTD = [${fmt(w.tax)} − (${fmt(person.ytd.zakatPaid)} + ${fmt(person.ytd.pcbPaid)})] / ${n + 1} = ${fmt(w.left / (n + 1))}, taken to the next 5 sen: ${fmt(out.pcb)}`,
+  ];
 }
 
 export function ContributionDetails({ kind, title, rows, calculation = [], onClose }: { kind: ContributionKind; title: string; rows: [string, string][]; calculation?: string[]; onClose: () => void }) {

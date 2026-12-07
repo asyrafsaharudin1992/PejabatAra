@@ -102,7 +102,8 @@ export type PcbInput = {
   zakatBefore?: number;        // Z
 };
 
-export function pcbNormal(input: PcbInput) {
+// The working of the formula, step by step (also shown in the contribution popup, so the popup can never differ from the amount taken).
+export function pcbWorking(input: PcbInput) {
   const cap = 4000;
   const kBefore = Math.min(input.kwspBefore, cap);
   const k1 = Math.max(0, Math.min(input.kwspThisMonth, cap - kBefore));
@@ -113,5 +114,21 @@ export function pcbNormal(input: PcbInput) {
   const left = tax - (input.zakatBefore ?? 0) - input.pcbPaidBefore;
   const monthly = left > 0 ? left / (input.monthsLeft + 1) : 0;
   // Rounded up to the next 5 sen.
-  return { chargeable, tax, pcb: monthly > 0 ? Math.ceil(monthly * 20 - 1e-9) / 20 : 0 };
+  return { kBefore, k1, k2Total, relief, chargeable, tax, left, pcb: monthly > 0 ? Math.ceil(monthly * 20 - 1e-9) / 20 : 0 };
+}
+
+export function pcbNormal(input: PcbInput) {
+  const { chargeable, tax, pcb } = pcbWorking(input);
+  return { chargeable, tax, pcb };
+}
+
+// The LHDN table row the chargeable income falls in: M (the band starts above this), R (its rate) and B (tax up to M, less the RM400 rebate while
+// the income is RM35,000 or less). Then tax = (P - M) x R + B, the same amount as incomeTax.
+export function taxBand(chargeable: number) {
+  let from = 0, taxToHere = 0;
+  for (const [to, rate] of TAX_BANDS) {
+    if (chargeable <= to || to === Infinity) return { m: from, r: rate, b: taxToHere - (chargeable <= REBATE_LIMIT ? REBATE : 0) };
+    taxToHere += (to - from) * rate; from = to;
+  }
+  return { m: from, r: 0, b: taxToHere };
 }

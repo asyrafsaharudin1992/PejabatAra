@@ -5,7 +5,7 @@ import { ADJUSTMENT_TYPES, NO_INPUTS, adjustmentTotals, calculatePayslip, finalP
 import { card } from './AssessmentStaff';
 import { PayFlag, payFlagOf } from './PayFlag';
 import { FinalPay } from './HRFinalPay';
-import { ContributionDetails, contributionLines, epfCalculation, type ContributionKind } from './ContributionDetails';
+import { ContributionDetails, contributionCalculation, contributionLines, type ContributionKind } from './ContributionDetails';
 
 // Payroll > Salary adjustment: one person's pay for one month on a single screen, laid out like Infotech's Monthly Activity > Salary Adjustment
 // (salary, additions and deductions, OT, unpaid, shift, rest day and public holiday, total wages, contributions). Everything is worked out live
@@ -217,7 +217,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
           <tr className="border-t border-slate-200 font-bold text-[#14233b]"><td className="py-1.5">Total</td><td className="text-right tabular-nums">{cash(out.kwspEmployee + out.eisEmployee + out.socsoEmployee + out.skbbk + out.pcb)}</td><td className="text-right tabular-nums">{cash(out.kwspEmployer + out.eisEmployer + out.socsoEmployer + out.hrdf)}</td></tr>
         </tbody></table>
       </Box>
-      {detail && show && <ContributionDetails kind={detail} title={`${person.employeeCode} · ${person.fullName} · ${MONTHS[month - 1]} ${year}`} rows={contributionLines(detail, person, inputs, out, year, month)} calculation={detail === 'EPF' ? epfCalculation(out, person.settings) : []} onClose={() => setDetail(null)} />}
+      {detail && show && <ContributionDetails kind={detail} title={`${person.employeeCode} · ${person.fullName} · ${MONTHS[month - 1]} ${year}`} rows={contributionLines(detail, person, inputs, out, year, month)} calculation={contributionCalculation(detail, person, inputs, out, year, month)} onClose={() => setDetail(null)} />}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {locked && <span className="mr-auto text-sm text-slate-500">{isFinalPay(person.payslip?.result) ? 'This final pay is locked, so it can only be read. Unlock it below to change it.' : 'This month is locked, so it can only be read. Unlock it in Pay run to change it.'}</span>}
         {!locked && <button type="button" onClick={fill} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b]" title="Fills OT, rest and PH days and unpaid days from Attendance and Leave">Fill from Attendance</button>}

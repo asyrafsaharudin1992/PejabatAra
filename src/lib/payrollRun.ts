@@ -1,5 +1,5 @@
 import { allowanceType } from './payrollAllowances.js';
-import { eis, hrdf, kwsp, pcbNormal, perkeso, ringgit, skbbk } from './payrollStatutory.js';
+import { eis, hrdf, kwsp, pcbNormal, perkeso, ringgit, skbbk, type PcbInput } from './payrollStatutory.js';
 
 // One staff member's pay for one month, worked out from their profile and the figures HR enters for the month.
 // Everything is in ringgit with two decimals. The profile supplies salary, fixed allowances, family (for PCB) and the payroll settings;
@@ -90,6 +90,15 @@ export const restPhPay = (salary: number, restDays: number, phDays: number) => m
 const flag = (settings: PayStaff['settings'], key: string, fallback: boolean) => typeof settings[key] === 'boolean' ? settings[key] as boolean : fallback;
 
 // A child counts for PCB relief when under 18 on 31 December of the pay year, or still studying.
+// What goes into the PCB formula for this staff and month (also used by the contribution popup, so both always agree).
+export function pcbInputOf(staff: PayStaff, ytd: PayYtd, taxable: number, kwspEmployee: number, year: number, month: number): PcbInput {
+  const married = staff.maritalStatus === 'Married';
+  return {
+    earnedBefore: ytd.wages, kwspBefore: ytd.kwspRelief, thisMonth: taxable, kwspThisMonth: kwspEmployee, nextMonth: taxable, kwspNextMonth: kwspEmployee,
+    monthsLeft: 12 - month, spouse: married && staff.spouseWorking === false ? 4000 : 0, children: childrenForRelief(staff.children, year), pcbPaidBefore: ytd.pcbPaid, zakatBefore: ytd.zakatPaid,
+  };
+}
+
 // A locked slip that was worked out again (November 2026, payslip 2) keeps what was paid and what it should have been. The Payroll summary and the
 // files for KWSP, PERKESO / EIS and ePCB follow the second; the bank file and the payslip 1 view keep what was paid.
 export function withRecalculation<T extends object>(out: T, saved?: { status?: string; result?: unknown } | null): T {
@@ -159,11 +168,7 @@ export function calculatePayslip(staff: PayStaff, given: PayInputs, ytd: PayYtd,
   const nonTaxable = money(incentivePay(given.adjustments) + allowances.filter((item) => item.type && !item.type.pcb).reduce((sum, item) => sum + item.amount, 0)), taxable = money(gross - nonTaxable);
   let pcb = 0, chargeable = 0;
   if (flag(s, 'pcbApplied', true) && flag(s, 'taxResident', true)) {
-    const married = staff.maritalStatus === 'Married';
-    const result = pcbNormal({
-      earnedBefore: ytd.wages, kwspBefore: ytd.kwspRelief, thisMonth: taxable, kwspThisMonth: kwspEmployee, nextMonth: taxable, kwspNextMonth: kwspEmployee,
-      monthsLeft: 12 - month, spouse: married && staff.spouseWorking === false ? 4000 : 0, children: childrenForRelief(staff.children, year), pcbPaidBefore: ytd.pcbPaid, zakatBefore: ytd.zakatPaid,
-    });
+    const result = pcbNormal(pcbInputOf(staff, ytd, taxable, kwspEmployee, year, month));
     pcb = money(result.pcb); chargeable = money(result.chargeable);
   }
   const deductions = money(kwspEmployee + socsoEmployee + eisEmployee + skbbkEmployee + pcb + inputs.otherDeduction + leaveCut);
