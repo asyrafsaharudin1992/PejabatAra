@@ -154,6 +154,10 @@
   .cv-print.cv-portrait .cv-turn { width: 209mm; height: 296mm; }
   .cv-rotate .cv-page { position: relative; width: 180mm; height: 255mm; margin: 0 auto; }
   .cv-rotate .cv-turn { position: absolute; top: 0; left: 0; transform-origin: top left; transform: translateX(180mm) rotate(90deg) scale(0.858); }
+  /* A portrait sheet in Safari: the full 296mm sheet does not fit inside Safari's own margins and spills a blank page after
+     every sheet, so it is drawn at 86% in the same 180 x 255mm box. */
+  .cv-safari.cv-portrait .cv-page { position: relative; width: 180mm; height: 255mm; margin: 0 auto; }
+  .cv-safari.cv-portrait .cv-turn { position: absolute; top: 0; left: 0; transform-origin: top left; transform: scale(0.858); }
 }
 
 /* Printing a PDF from the page (Safari): only the page images print, one per sheet.

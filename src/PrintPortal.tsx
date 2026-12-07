@@ -28,7 +28,7 @@ export function PrintPortal({ margin = 10, portrait = false, children }: { margi
     });
     node.classList.remove('cv-measuring');
   }, [margin, portrait]);
-  return createPortal(<div ref={root} className={`cv-print${portrait ? ' cv-portrait' : isSafari ? ' cv-rotate' : ''}`} style={size}>
+  return createPortal(<div ref={root} className={`cv-print${portrait ? ` cv-portrait${isSafari ? ' cv-safari' : ''}` : isSafari ? ' cv-rotate' : ''}`} style={size}>
     <span className="cv-mm" aria-hidden="true" />
     <style>{`@page{size:A4 ${portrait || isSafari ? 'portrait' : 'landscape'};margin:0}`}</style>
     {children}
