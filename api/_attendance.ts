@@ -106,6 +106,8 @@ export function clockSource(device: string): 'request' | 'hr' | 'infotech' | 'ph
 }
 // Annual leave credit used in hours counts 8 hours as one day.
 export const CREDIT_HOURS_PER_DAY = 8;
+// How long after a shift ends a phone clock out still closes it (24 hours worked straight through: 12 h shift + 12 h OT, plus an hour's leeway).
+export const AFTER_SHIFT_HOURS = 13;
 // Everything a range needs, fetched at the same time (the database is far from the server, so one round of
 // queries is much faster than several in turn). Pass ids to read only those people; leave it out for everyone.
 // The database sends at most 1,000 rows for one request, whatever limit is asked for, so a long period was cut short (the Late tab showed only June).
@@ -226,7 +228,9 @@ export function buildDaysFrom(data: Data, people: Employee[], from: string, to: 
       // request belongs to its specified work date, even when work began earlier
       // than that window. A clock assigned to another shift date is never reused.
       const clockIn = mine.find((clock) => clock.kind === 'in' && (clock.workDate ? clock.workDate === date && clock.at >= at(date, '00:00') : clock.at >= start - 5 * HOUR) && clock.at <= Math.min(start + 10 * HOUR, end - 30 * MIN));
-      const clockOut = clockIn ? [...mine].reverse().find((clock) => clock.kind === 'out' && (!clock.workDate || clock.workDate === date) && clock.at > clockIn.at && clock.at <= (clock.added && clock.workDate === date ? clockIn.at + 30 * HOUR : Math.min(end + 8 * HOUR, clockIn.at + 30 * HOUR))) : undefined;
+      // A phone clock out counts up to 8 hours after the shift ends, or up to 13 hours (a whole extra shift worked straight on) when no other clock in came between.
+      const clockInBefore = (ms: number) => clockIn ? mine.some((clock) => clock.kind === 'in' && clock.at > clockIn.at && clock.at < ms) : false;
+      const clockOut = clockIn ? [...mine].reverse().find((clock) => clock.kind === 'out' && (!clock.workDate || clock.workDate === date) && clock.at > clockIn.at && clock.at <= (clock.added && clock.workDate === date ? clockIn.at + 30 * HOUR : Math.min(end + (clockInBefore(clock.at) ? 8 : AFTER_SHIFT_HOURS) * HOUR, clockIn.at + 30 * HOUR))) : undefined;
       if (clockIn) day.inAt = new Date(clockIn.at).toISOString();
       if (clockOut) day.outAt = new Date(clockOut.at).toISOString();
       // A day of approved leave is not odd. If the person clocked in and then took the leave (no clock out), it is still a leave day, not a missing clock out.
@@ -254,7 +258,7 @@ export function buildDaysFrom(data: Data, people: Employee[], from: string, to: 
           const pol = rules.policyFor(date); day.otCounted = day.ot >= pol.minMinutes ? wholeHours(day.ot, pol) : 0;
           day.status = 'present';
         } else if (required === 'in_only') day.status = 'present';
-        else day.status = pendingCorrections.has(`${person.id}|${date}`) ? 'clock-pending' : now > end + 8 * HOUR ? 'missing-out' : 'working';
+        else day.status = pendingCorrections.has(`${person.id}|${date}`) ? 'clock-pending' : now > end + AFTER_SHIFT_HOURS * HOUR ? 'missing-out' : 'working';
       } else day.status = waitingRow ? 'leave-pending' : pendingCorrections.has(`${person.id}|${date}`) ? 'clock-pending' : now >= end ? 'absent' : now >= start + rules.lateGrace * MIN ? 'not-in' : 'upcoming';
       push(day);
     }
