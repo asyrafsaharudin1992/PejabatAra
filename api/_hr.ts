@@ -26,6 +26,9 @@ import { cleanValue, patchFrom, REQUEST_SELECT, same as profileSame } from './_p
 import { addDocument, documentLink, listDocuments, ownedDocument, removeDocument } from './_documents.js';
 import { checkPhoto, checkSource, isStaffId, orgChart, photoLinks, removePhoto, saveOrgText, savePhoto, saveSource, sourceLink } from './_photos.js';
 import { ATTACHMENT_REQUIRED_FOR, MAX_FILES, attachLeaveFiles, attachmentsFor, leaveFileLink, removeLeaveFiles, storeLeaveFile } from './_leave-files.js';
+// A locked slip that was worked out again (November 2026, payslip 2) is read at the second figures by the tax, statutory and year-to-date work; the figures
+// that were paid stay on the slip for payslip 1 and the bank file.
+const slipFigures = (result: any) => result?.recalculated ? { ...result, ...result.recalculated, recalculated: undefined } : result;
 
 // Office HR. Served from /api/status?resource=hr because the Vercel Hobby plan
 // allows only 12 functions. Accounts with HR office access (and System Admin) only.
@@ -420,9 +423,10 @@ async function payrollContext(db: any, year: number, month: number, viewOnly = f
       const slip = earlier.find((item: any) => item.month === m);
       if (!slip && !joinedForPay(row.join_date, year, m)) continue; // not yet on that month's pay run: nothing to lock
       if (!slip || slip.status !== 'locked') { earlierLocked = false; continue; }
-      ytd.wages = Math.round((ytd.wages + taxableGross(slip.result)) * 100) / 100;
-      ytd.kwspRelief = Math.min(4000, Math.round((ytd.kwspRelief + Number(slip.result?.kwspEmployee || 0)) * 100) / 100);
-      ytd.pcbPaid = Math.round((ytd.pcbPaid + Number(slip.result?.pcb || 0)) * 100) / 100;
+      const figures = slipFigures(slip.result);
+      ytd.wages = Math.round((ytd.wages + taxableGross(figures)) * 100) / 100;
+      ytd.kwspRelief = Math.min(4000, Math.round((ytd.kwspRelief + Number(figures?.kwspEmployee || 0)) * 100) / 100);
+      ytd.pcbPaid = Math.round((ytd.pcbPaid + Number(figures?.pcb || 0)) * 100) / 100;
     }
     const slip = own.find((item: any) => item.month === month);
     return {
@@ -2296,7 +2300,7 @@ export async function hrHandler(req: any, res: any) {
         if (!ids.has(slip.employee_id)) continue;
         const at = months.indexOf(`${slip.year}-${String(slip.month).padStart(2, '0')}`);
         if (at < 0) continue;
-        const r = slip.result || {};
+        const r = slipFigures(slip.result) || {};
         paidStaff[at]++;
         cost.basic[at] += Number(r.basic || 0); cost.ot[at] += Number(r.ot || 0);
         cost.allowance[at] += (Array.isArray(r.allowances) ? r.allowances : []).reduce((sum: number, a: any) => sum + Number(a?.amount || 0), 0);
@@ -2483,7 +2487,7 @@ export async function hrHandler(req: any, res: any) {
       const { data: people, error: peopleError } = ids.length ? await db.from('hr_employees').select('id,employee_code,full_name,ic_no,epf_no,tax_no,payroll_settings').in('id', ids).eq('company', company) : { data: [], error: null };
       if (peopleError) throw peopleError;
       // A slip worked out again (November 2026, payslip 2) is filed at the second figures: the contributions are paid on what the wage should have been.
-      const slipOf = new Map((slips || []).map((row: any) => [row.employee_id, row.result?.recalculated ? { ...row.result, ...row.result.recalculated, recalculated: undefined } : row.result || {}]));
+      const slipOf = new Map((slips || []).map((row: any) => [row.employee_id, slipFigures(row.result) || {}]));
       const problems: string[] = [];
       const name = (person: any) => String(person.full_name || '').toUpperCase();
       // Infotech's "Employee EPF Name" (for example BT for BINTI) goes in the KWSP, PERKESO and ePCB files when it differs from the full name.
@@ -2603,7 +2607,7 @@ export async function hrHandler(req: any, res: any) {
         const own = ea.find((row: any) => row.employee_id === person.id && Number(row.year) === wanted);
         const base = { id: person.id, code: person.employee_code, name: person.full_name, company: person.company, status: person.status };
         if (own) { rows.push({ ...base, gross: Number(own.gross_wages) + Number(own.allowances), fees: Number(own.fees_bonus), pcb: Number(own.mtd), kwsp: Number(own.kwsp), socso: Number(own.socso), eis: Number(own.eis), childRelief: Number(own.child_relief), source: `EA · ${own.source}`, partial: false }); continue; }
-        const mine = slips.filter((row: any) => row.employee_id === person.id && Number(row.year) === wanted);
+        const mine = slips.filter((row: any) => row.employee_id === person.id && Number(row.year) === wanted).map((row: any) => ({ ...row, result: slipFigures(row.result) }));
         if (!mine.length) continue;
         const add = (key: string) => Math.round(mine.reduce((sum: number, row: any) => sum + Number(row.result?.[key] || 0), 0) * 100) / 100;
         rows.push({ ...base, gross: Math.round(mine.reduce((sum: number, row: any) => sum + taxableGross(row.result), 0) * 100) / 100, fees: 0, pcb: add('pcb'), kwsp: add('kwspEmployee'), socso: add('socsoEmployee'), eis: add('eisEmployee'), childRelief: 0, source: `${mine.length} payslip${mine.length === 1 ? '' : 's'}`, partial: true });

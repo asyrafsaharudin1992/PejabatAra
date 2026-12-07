@@ -76,6 +76,8 @@ async function computeCharts(db: any, kept: Kept = {}) {
     read(db.from('hr_ea_annual').select('year,gross_wages,fees_bonus,allowances,mtd,kwsp').limit(5000)),
     read(db.from('hr_reviews').select('status,created_at').gte('created_at', `${first}T00:00:00Z`).limit(5000)),
   ]);
+  // A locked slip worked out again (November 2026, payslip 2) counts at the second figures: those staff are repaying the difference.
+  for (const slip of slips) if (slip.result?.recalculated) slip.result = { ...slip.result, ...slip.result.recalculated, recalculated: undefined };
   const clinicOf = new Map<string, Clinic>(staff.map((row: any) => [row.id, row.company as Clinic]));
 
   // --- Leave days a month, by clinic: each approved request is spread over the days it covers.
