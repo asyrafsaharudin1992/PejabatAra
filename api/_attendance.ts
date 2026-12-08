@@ -882,7 +882,8 @@ export async function assertPayrollOpen(db: any, employeeId: string, date: strin
 
 export async function attendanceHrAction(req: any, res: any, db: any, action: string, body: any, userLabel: string, only?: Set<string>, userId?: string) {
   // `only` limits the people to a team (the COO's own team); HR sees everyone.
-  const active = async () => { const { data, error } = await db.from('hr_employees').select(PERSON).eq('status', 'Active').order('full_name').limit(500); if (error) throw error; return ((data || []) as Employee[]).filter((p) => !only || only.has(p.id)); };
+  // With `from`, staff who left on or after that day are kept too, so a period they still worked in shows them.
+  const active = async (from?: string) => { const { data, error } = await (from ? db.from('hr_employees').select(PERSON).or(`status.eq.Active,resign_date.gte.${from}`) : db.from('hr_employees').select(PERSON).eq('status', 'Active')).order('full_name').limit(500); if (error) throw error; return ((data || []) as Employee[]).filter((p) => !only || only.has(p.id)); };
   const person = (p: Employee) => ({ id: p.id, company: p.company, code: p.employee_code, name: p.full_name, doctor: isDoctor(p.designation), group: /CLINIC ASSISTANT/i.test(p.designation || '') ? 'CA' : 'Others' });
   const monthOf = (value: unknown) => { const month = /^\d{4}-\d{2}$/.test(String(value)) ? String(value) : today().slice(0, 7); if (Number(month.slice(5)) < 1 || Number(month.slice(5)) > 12) throw fail(400, 'Choose a valid month.'); return month; };
 
@@ -891,7 +892,7 @@ export async function attendanceHrAction(req: any, res: any, db: any, action: st
     const before = addDay(date, -1);
     // The day after is read too, so its clocks are not shown as pairs of this day.
     const after = addDay(date, 1);
-    const [people, rules, data] = await Promise.all([active(), loadRules(db), fetchData(db, before, after)]);
+    const [people, rules, data] = await Promise.all([active(date), loadRules(db), fetchData(db, before, after)]);
     const pairs = new Map<string, Map<string, Session[]>>(), days = buildDaysFrom(data, people, before, after, rules, pairs);
     return res.status(200).json({ date, today: today(), rows: people.map((p) => {
       const list = days.get(p.id) || [];
@@ -906,7 +907,7 @@ export async function attendanceHrAction(req: any, res: any, db: any, action: st
 
   if (req.method === 'GET' && action === 'attendance_month') {
     const month = monthOf(req.query.month);
-    const [people, rules, data] = await Promise.all([active(), loadRules(db), fetchData(db, `${month}-01`, monthEnd(month))]);
+    const [people, rules, data] = await Promise.all([active(`${month}-01`), loadRules(db), fetchData(db, `${month}-01`, monthEnd(month))]);
     const days = buildDaysFrom(data, people, `${month}-01`, monthEnd(month), rules);
     const rows = people.map((p) => {
       const list = days.get(p.id) || [];
@@ -930,7 +931,7 @@ export async function attendanceHrAction(req: any, res: any, db: any, action: st
     const wideFrom = addDay(from, -6), wideTo = addDay(to, 6);
     const onlyRequested = (query: any) => one ? query.eq('employee_id', one) : query;
     const [people, rules, data, requests, creditUses] = await Promise.all([
-      active(), loadRules(db), fetchData(db, wideFrom, wideTo),
+      active(from), loadRules(db), fetchData(db, wideFrom, wideTo),
       readAll(() => onlyRequested(db.from('hr_attendance_requests').select('employee_id,work_date,reason,status').neq('status', 'draft').gte('work_date', from).lte('work_date', to)).order('created_at', { ascending: false }).order('id', { ascending: false })),
       readAll(() => onlyRequested(db.from('hr_credit_hour_use').select('employee_id,work_date,kind,hours').gte('work_date', from).lte('work_date', to)).order('work_date').order('id')),
     ]);
@@ -997,7 +998,7 @@ export async function attendanceHrAction(req: any, res: any, db: any, action: st
     const iso = /^\d{4}-\d{2}-\d{2}$/;
     const from = iso.test(String(req.query.from)) ? String(req.query.from) : `${today().slice(0, 7)}-01`, to = iso.test(String(req.query.to)) ? String(req.query.to) : today();
     if (to < from || Date.parse(to) - Date.parse(from) > 400 * 86400000) throw fail(400, 'Choose a period of at most a year.');
-    const [people, rules] = await Promise.all([active(), loadRules(db)]);
+    const [people, rules] = await Promise.all([active(from), loadRules(db)]);
     const days = buildDaysFrom(await fetchData(db, from, to, people.map((p) => p.id)), people, from, to, rules);
     const rows = people.flatMap((p) => (days.get(p.id) || []).filter((day) => day.date >= from && day.date <= to && day.lateCounted > 0).map((day) => ({ ...person(p), date: day.date, shift: day.code || '', startTime: day.start ? hhmm(Date.parse(day.start)) : '', inTime: day.inAt ? hhmm(Date.parse(day.inAt)) : '', lateMinutes: day.lateCounted })))
       .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));

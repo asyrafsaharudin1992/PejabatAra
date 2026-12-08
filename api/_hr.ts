@@ -1635,7 +1635,7 @@ export async function hrHandler(req: any, res: any) {
     if (req.method === 'GET' && action === 'leave_consolidate') {
       const year = /^\d{4}$/.test(String(req.query.year)) ? Number(req.query.year) : Number(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).slice(0, 4));
       const company = ['KJ', 'SK'].includes(String(req.query.company)) ? String(req.query.company) : '';
-      let peopleQuery = db.from('hr_employees').select('id,company,employee_code,full_name,join_date,designation').eq('status', 'Active').order('company').order('employee_code').limit(1000);
+      let peopleQuery = db.from('hr_employees').select('id,company,employee_code,full_name,join_date,designation').or(`status.eq.Active,resign_date.gte.${year}-01-01`).order('company').order('employee_code').limit(1000);
       if (company) peopleQuery = peopleQuery.eq('company', company);
       const { data: people, error } = await peopleQuery;
       if (error) throw error;
@@ -1661,7 +1661,8 @@ export async function hrHandler(req: any, res: any) {
       const one = text(req.query.id, 60);
       let peopleQuery = db.from('hr_employees').select('id,company,employee_code,full_name,join_date,status').order('company').order('employee_code').limit(1000);
       if (company) peopleQuery = peopleQuery.eq('company', company);
-      if (one) peopleQuery = peopleQuery.eq('id', one); else peopleQuery = peopleQuery.eq('status', 'Active');
+      // Staff who left in or after the period are listed too.
+      if (one) peopleQuery = peopleQuery.eq('id', one); else peopleQuery = peopleQuery.or(`status.eq.Active,resign_date.gte.${from}`);
       const { data: people, error } = await peopleQuery;
       if (error) throw error;
       const ids = (people || []).map((p: any) => p.id);

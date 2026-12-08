@@ -72,7 +72,9 @@ export function LeaveHistory({ onError }: { onError: (message: string) => void }
   const from = period?.from || '', to = period?.to || '';
   const [company, setCompany] = useState<string>(bulk.active ? bulk.company : '');
   const [staffId, setStaffId] = useState(''); // '' is all staff
-  const [staff, setStaff] = useState<{ id: string; fullName: string; company: string; employeeCode: string }[]>([]);
+  const [allStaff, setStaff] = useState<{ id: string; fullName: string; company: string; employeeCode: string; status: string; resignDate: string | null }[]>([]);
+  // Active staff, and those who left on or after the start of the chosen period.
+  const staff = allStaff.filter((item) => item.status === 'Active' || (item.resignDate && from && item.resignDate >= from));
   const [people, setPeople] = useState<Person[] | null>(null);
   const [shown, setShown] = useState<{ from: string; to: string; at: string } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -90,7 +92,7 @@ export function LeaveHistory({ onError }: { onError: (message: string) => void }
   // The staff to choose from (active, for the chosen company).
   useEffect(() => {
     let live = true;
-    officeFetch('/api/status?resource=hr&action=employees').then((response) => response.json()).then((result) => { if (live) setStaff((result.employees || []).filter((item: { status: string }) => item.status === 'Active').sort((a: { fullName: string }, b: { fullName: string }) => a.fullName.localeCompare(b.fullName))); }).catch(() => undefined);
+    officeFetch('/api/status?resource=hr&action=employees').then((response) => response.json()).then((result) => { if (live) setStaff((result.employees || []).filter((item: { status: string; resignDate?: string | null }) => item.status === 'Active' || Boolean(item.resignDate)).sort((a: { fullName: string }, b: { fullName: string }) => a.fullName.localeCompare(b.fullName))); }).catch(() => undefined);
     return () => { live = false; };
   }, []);
 

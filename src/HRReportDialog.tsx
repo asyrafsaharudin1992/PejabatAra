@@ -20,7 +20,9 @@ import HRProjectionDocument from './HRProjectionDocument';
 import { buildOtClaimPages, generatedAt, OtClaimPage, otClaimSections, type Staff as OtStaff } from './OtClaimBlock';
 import { projectionMonths, shiftProjectionMonth } from './lib/hrProjection';
 
-type Person = { id: string; company: string; fullName: string; employeeCode: string; status: string };
+// Reports that list staff who left during the chosen period.
+const LEAVER_REPORTS = ['attendance-daily', 'attendance-monthly', 'attendance-late', 'leave-consolidate', 'leave-history', 'leave-credit'];
+type Person = { id: string; company: string; fullName: string; employeeCode: string; status: string; resignDate?: string | null };
 type TableSection = ReportSection;
 
 const day = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
@@ -83,8 +85,10 @@ export function HRReportDialog({ id, title, onClose, rosterGroup }: { id: string
       if (['staff-summary', 'forecast'].includes(id)) return;
       const [staffResult, reviewResult] = await Promise.all([hr('employees'), id === 'performance' ? reviewApi('action=hr_list') : Promise.resolve(null)]);
       if (!live) return;
-      const active: Person[] = (staffResult.employees || []).filter((item: Person) => item.status === 'Active').sort((a: Person, b: Person) => a.fullName.localeCompare(b.fullName));
-      setPeople(active);
+      // Staff who have left are kept too; the staff box below shows them only for a period they still worked in.
+      const all: Person[] = (staffResult.employees || []).filter((item: Person) => item.status === 'Active' || item.resignDate).sort((a: Person, b: Person) => a.fullName.localeCompare(b.fullName));
+      const active = all.filter((item) => item.status === 'Active');
+      setPeople(all);
       if (reviewResult) {
         const codes = new Set(active.map((item) => item.employeeCode));
         setReviews((reviewResult.reviews || []).filter((item: { status: string; employeeCode: string }) => item.status === 'submitted' && codes.has(item.employeeCode)));
@@ -101,7 +105,9 @@ export function HRReportDialog({ id, title, onClose, rosterGroup }: { id: string
   // The submitted reviews inside the chosen period, company and staff member.
   const inScope = reviews.filter((item) => { const day = String(item.submittedAt || item.periodEnd || '').slice(0, 10); const own = people.find((person) => person.employeeCode === item.employeeCode); return item.status === 'submitted' && day >= from && day <= to && (!company || own?.company === company) && (!employeeId || own?.id === employeeId); });
   const needsYear = ['leave-consolidate', 'leave-gcr'].includes(id);
-  const peopleShown = people.filter((item) => !company || item.company === company);
+  // A leaver is listed for attendance and leave reports whose period starts on or before their last day.
+  const periodStart = id === 'attendance-daily' ? date : needsMonth ? `${month}-01` : needsYear ? `${year}-01-01` : needsRange ? from : '';
+  const peopleShown = people.filter((item) => (!company || item.company === company) && (item.status === 'Active' || (Boolean(periodStart) && LEAVER_REPORTS.includes(id) && String(item.resignDate || '') >= periodStart)));
 
   // The Monthly Roster in HR's usual layout: one page for each company (or the chosen one), with the weeks (Monday to Sunday) that end in the month.
   const buildDutyPages = async (): Promise<DutyData[]> => {

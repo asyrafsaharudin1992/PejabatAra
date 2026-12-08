@@ -262,7 +262,9 @@ export function HRAttendanceIndividual({ onError, followUp = true }: { onError: 
   const [company, setCompany] = useState<string>(bulk.active ? bulk.company : '');
   const [staffId, setStaffId] = useState('');
   const [followUpFilter, setFollowUpFilter] = useState<FollowUpFilter>('all');
-  const [staff, setStaff] = useState<{ id: string; fullName: string; company: string }[]>([]);
+  const [allStaff, setStaff] = useState<{ id: string; fullName: string; company: string; status: string; resignDate: string | null }[]>([]);
+  // Active staff, and those who left on or after the start of the chosen period.
+  const staff = allStaff.filter((item) => item.status === 'Active' || (item.resignDate && period?.from && item.resignDate >= period?.from));
   const [blocks, setBlocks] = useState<Block[] | null>(null);
   const [view, setView] = useState<'edit' | 'report' | 'odd'>('edit');
   const [reload, setReload] = useState(0);
@@ -277,7 +279,7 @@ export function HRAttendanceIndividual({ onError, followUp = true }: { onError: 
   const [printing, setPrinting] = useState(false);
   useEffect(() => {
     let live = true;
-    officeFetch('/api/status?resource=hr&action=employees').then((response) => response.json()).then((result) => { if (live) setStaff((result.employees || []).filter((item: { status: string }) => item.status === 'Active').sort((a: { fullName: string }, b: { fullName: string }) => a.fullName.localeCompare(b.fullName))); }).catch(() => undefined);
+    officeFetch('/api/status?resource=hr&action=employees').then((response) => response.json()).then((result) => { if (live) setStaff((result.employees || []).filter((item: { status: string; resignDate?: string | null }) => item.status === 'Active' || Boolean(item.resignDate)).sort((a: { fullName: string }, b: { fullName: string }) => a.fullName.localeCompare(b.fullName))); }).catch(() => undefined);
     return () => { live = false; };
   }, []);
   useEffect(() => {
