@@ -5,7 +5,7 @@ export type IncentiveSummaryRow = {
   total: number; deduction: number; nett: number;
 };
 export const AMOUNT_COLUMNS: { key: keyof IncentiveSummaryRow; label: string; w: number }[] = [
-  { key: 'salesCommission', label: 'Sales Commision', w: 15 }, { key: 'bonus', label: 'Bonus', w: 12 }, { key: 'sotm', label: 'Staff of The Month (SOTM) - RM100', w: 15 }, { key: 'special', label: 'Special Programme Insentif', w: 15 },
+  { key: 'salesCommission', label: 'Sales Commision', w: 15 }, { key: 'bonus', label: 'Bonus', w: 12 }, { key: 'sotm', label: 'Staff of The Month (SOTM)', w: 15 }, { key: 'special', label: 'Special Programme Insentif', w: 15 },
   { key: 'trainer', label: 'Trainer Insentif', w: 12 }, { key: 'night', label: 'Elaun Night Shift', w: 12 }, { key: 'care', label: 'Coordinat Care Insentif', w: 14 }, { key: 'outstanding', label: 'Outstanding payment', w: 13 },
   { key: 'doctor', label: 'Total Incentive Doctor', w: 14 }, { key: 'ca', label: 'Total Incentive CA', w: 13 }, { key: 'other', label: 'Other Insentif', w: 12 }, { key: 'total', label: 'Total', w: 15 },
   { key: 'deduction', label: 'Other Deduction', w: 13 }, { key: 'nett', label: 'Nett Payment', w: 16 },

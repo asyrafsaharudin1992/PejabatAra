@@ -8,7 +8,7 @@ import { CARE_COLUMNS, withPeople } from './_care.js';
 import { LEAVE_TYPES, extraIncentiveCodes, incentiveRateChanges, isoDate, leaveDays, rosterFor, yearAllowance } from './_assessment.js';
 import { assertPayrollOpen, attendanceHrAction, ensurePublicHolidayOt } from './_attendance.js';
 import { loadReviewReminders } from './_review.js';
-import { codesOf, INCENTIVE_CODES, INCENTIVE_GROUPS } from '../src/lib/incentiveCodes.js';
+import { codesOf, INCENTIVE_CODES, INCENTIVE_GROUPS, rateOn } from '../src/lib/incentiveCodes.js';
 import { hrCalendarAction } from './_hr-calendar.js';
 import { newCode } from '../src/lib/shiftCodes.js';
 import { payslipLeave, unpaidByDate } from './_leave-summary.js';
@@ -100,7 +100,8 @@ function hashIc4(digits: string) { const salt = randomBytes(16).toString('hex');
 
 // Staff of the Month: the amount paid (code C, memo HSO/MEMO/SM/2026/0012). Who won comes from the SOTM posters HR saved (Miscellaneous > SOTM): each poster is kept
 // as hr-misc/sotm/<month>__<name>__<branch>.jpg and saving it writes the person to the audit log, which links the poster to the staff member.
-const SOTM_AMOUNT = 100;
+// The amount is the code C rate HR set in Incentive > Rates for that month (RM100 before 1 Nov 2026, RM150 from then).
+const sotmAmount = async (db: any, month: string) => rateOn('C', `${month}-01`, await incentiveRateChanges(db), 'staff');
 // Winners HR ticked by hand in Incentive > SOTM (for a person who has no poster), kept by month in portal_state.
 async function readSotmManual(db: any, month: string): Promise<{ KJ: string[]; SK: string[] }> {
   try {
@@ -544,7 +545,7 @@ async function incentiveSummaryData(db: any, month: string) {
   try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_extras').maybeSingle(); extras = data?.payload?.months?.[month] || {}; } } catch { /* nothing typed yet */ }
   const r2 = (value: number) => Math.round(value * 100) / 100;
   // The Staff of the Month (from the posters saved in Miscellaneous > SOTM) get the SOTM amount without a claim; a claim for code C is then not counted twice.
-  const sotm = await sotmWinnersFromPosters(db, month);
+  const sotm = await sotmWinnersFromPosters(db, month), SOTM_AMOUNT = await sotmAmount(db, month);
   const manualSotm = await readSotmManual(db, month), manualCodes = new Set<string>([...manualSotm.KJ, ...manualSotm.SK]);
   const CA = new Set(INCENTIVE_CODES.filter((item) => item.group === INCENTIVE_GROUPS[0] || item.group === INCENTIVE_GROUPS[1]).map((item) => item.code));
   const SPECIAL = new Set(['D', 'E', 'F', 'G', 'H', 'I']);
@@ -1094,7 +1095,7 @@ export async function hrHandler(req: any, res: any) {
       const posters = await sotmWinnersFromPosters(db, month);
       const { data: people } = posters.ids.size ? await db.from('hr_employees').select('employee_code,company').in('id', [...posters.ids]) : { data: [] as any[] };
       const poster = { KJ: (people || []).filter((p: any) => p.company === 'KJ').map((p: any) => p.employee_code), SK: (people || []).filter((p: any) => p.company === 'SK').map((p: any) => p.employee_code) };
-      return res.status(200).json({ month, amount: SOTM_AMOUNT, manual: await readSotmManual(db, month), poster, unmatched: posters.unmatched });
+      return res.status(200).json({ month, amount: await sotmAmount(db, month), manual: await readSotmManual(db, month), poster, unmatched: posters.unmatched });
     }
     if (req.method === 'POST' && action === 'incentive_sotm_winners_save') {
       if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
