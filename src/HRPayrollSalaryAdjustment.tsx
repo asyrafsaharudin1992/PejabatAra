@@ -4,7 +4,7 @@ import { officeFetch } from './lib/officeApi';
 import { ADJUSTMENT_TYPES, NO_INPUTS, adjustmentTotals, calculatePayslip, finalPayValueDate, isFinalPay, leftInPeriod, payPeriod, proratedSalary, type Adjustment, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
 import { card } from './AssessmentStaff';
 import { PayFlag, payFlagOf } from './PayFlag';
-import { FinalPay } from './HRFinalPay';
+import { FinalPay, LeaversReport } from './HRFinalPay';
 import { ContributionDetails, contributionCalculation, contributionLines, type ContributionKind } from './ContributionDetails';
 
 // Payroll > Salary adjustment: one person's pay for one month on a single screen, laid out like Infotech's Monthly Activity > Salary Adjustment
@@ -131,6 +131,13 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
       <select aria-label="Staff" value={id} onChange={(event) => choose((staff || []).find((item) => item.id === event.target.value))} className={`${field} h-10 min-w-[260px] flex-1`}>{list.map((item) => <option key={item.id} value={item.id}>{leftInPeriod(item.resignDate, year, month) && item.payslip?.status === 'locked' ? '✓ ' : ''}{payFlagOf(item.payslip?.result) ? '⚑ ' : ''}{item.employeeCode} · {item.fullName}</option>)}</select>
       <button type="button" aria-pressed={leaversOnly} onClick={() => { const next = !leaversOnly; setLeaversOnly(next); if (next && leavers.length && !leavers.some((item) => item.id === id)) choose(leavers[0]); }} className={`h-10 rounded-xl border px-3 text-sm font-semibold ${leaversOnly ? 'border-rose-600 bg-rose-600 text-white' : 'border-slate-200 bg-white text-rose-700'}`}>Resigned this period ({leavers.length}){leavers.length > 0 && ` · ${waiting ? `${waiting} not locked` : 'all locked'}`}</button>
     </div>
+    {leaversOnly && leavers.length > 0 && <LeaversReport key={`${month}-${leavers.map((item) => item.id).join()}`} year={year} month={month} monthName={MONTHS[month - 1]} shown={show} onError={onError} leavers={leavers.map((item) => {
+      const isLocked = item.payslip?.status === 'locked' && Boolean(item.payslip.result);
+      const saved = { ...NO_INPUTS, ...(item.payslip?.inputs || {}) };
+      const fresh = item.payslip ? calculatePayslip(item, isLocked ? NO_INPUTS : saved, item.ytd, year, month) : null;
+      const figures = fresh && isLocked ? { ...fresh, ...item.payslip!.result } as typeof fresh : fresh;
+      return { id: item.id, fullName: item.fullName, employeeCode: item.employeeCode, locked: isLocked, report: figures ? { code: item.employeeCode, name: item.fullName, company: item.company, basicSalary: item.basicSalary, inputs: saved, out: figures } : null };
+    })} />}
     {leaversOnly && staff && !leavers.length && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Nobody's last day falls in this pay period. Set the last day on the staff profile, or choose another month.</p>}
     {!staff ? <p className="text-sm text-slate-500">Loading…</p> : !person || !out || !earned ? <p className="text-sm text-slate-500">No staff found for this month.</p> : <>
       {leftInPeriod(person.resignDate, year, month) && <p className="rounded-xl bg-rose-50 p-3 text-center text-sm font-semibold text-rose-700">Resigned staff. Last day: {dmy(person.resignDate as string)}</p>}

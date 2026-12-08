@@ -101,3 +101,30 @@ export function FinalPay({ year, month, monthName, person, report, defaultValueD
     {preview && <MaybankPreview preview={preview} title={`Maybank final pay file ${preview.company} · ${person.fullName}`} onClose={() => setPreview(null)} />}
   </div>;
 }
+
+// Salary report for several resigned staff at once: tick the names, one PDF in the Payroll Summary layout (a row each), from each person's saved payslip.
+type Leaver = { id: string; fullName: string; employeeCode: string; report: SummaryRow | null; locked: boolean };
+export function LeaversReport({ year, month, monthName, leavers, shown, onError }: { key?: string; year: number; month: number; monthName: string; leavers: Leaver[]; shown: boolean; onError: (message: string) => void }) {
+  const [ticked, setTicked] = useState<string[]>(() => leavers.filter((item) => item.report).map((item) => item.id));
+  const [busy, setBusy] = useState(false);
+  const chosen = leavers.filter((item) => item.report && ticked.includes(item.id));
+  const ready = leavers.filter((item) => item.report);
+  const toggle = (id: string) => setTicked((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  const make = async () => {
+    setBusy(true);
+    try {
+      const draft = chosen.some((item) => !item.locked);
+      downloadBlob([await payrollSummaryPdf(chosen.map((item) => item.report as SummaryRow), year, month)], `Final pay ${monthName} ${year} ${chosen.length} staff${draft ? ' DRAFT' : ''}.pdf`, 'application/pdf');
+    } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to make the report.'); }
+    setBusy(false);
+  };
+  return <div className="space-y-2 rounded-2xl border border-rose-200 bg-white p-4">
+    <div className="flex flex-wrap items-center gap-2"><h3 className="mr-auto font-semibold text-[#14233b]">Salary report for resigned staff (tick names)</h3>
+      <button type="button" onClick={() => setTicked(ticked.length === ready.length ? [] : ready.map((item) => item.id))} className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b]">{ticked.length === ready.length ? 'Untick all' : 'Tick all'}</button>
+      <button type="button" disabled={busy || !shown || !chosen.length} onClick={() => void make()} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#0b587b] px-4 text-sm font-bold text-white disabled:opacity-40"><Download className="h-4 w-4" />PDF ({chosen.length})</button></div>
+    <div className="grid gap-1 sm:grid-cols-2">{leavers.map((item) => <label key={item.id} className={`flex items-center gap-2 text-sm ${item.report ? 'text-slate-700' : 'text-slate-400'}`}>
+      <input type="checkbox" disabled={!item.report} checked={Boolean(item.report) && ticked.includes(item.id)} onChange={() => toggle(item.id)} />
+      {item.employeeCode} · {item.fullName}<span className="text-xs text-slate-500">{!item.report ? '(press Update first)' : item.locked ? '(locked)' : '(draft)'}</span></label>)}</div>
+    <p className="text-xs text-slate-500">{shown ? 'Uses each person\'s saved figures. If you changed someone, press Update first. A draft is marked DRAFT in the file name.' : 'Press Show amounts first.'}</p>
+  </div>;
+}
