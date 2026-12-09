@@ -573,7 +573,7 @@ function OtSettings({ onError }: { onError: (message: string) => void }) {
       <div className="grid gap-4 sm:grid-cols-2">
         {number('minMinutes', 'Smallest OT', 'minutes', 'Less than this is not OT.')}
         {number('roundMinutes', 'OT is counted in blocks of', 'minutes', '60 = whole hours, rounded down.')}
-        {number('restMinutes', 'Rest taken off', 'minutes', 'A rest the staff are not paid for.')}
+        {number('restMinutes', 'Rest taken off', 'minutes', 'A rest the staff are not paid for. One more is taken off for every further 12 hours (24 h worked = 2 rests).')}
         {number('restAfterMinutes', 'Taken off when more than', 'minutes worked', Number.isFinite(afterHours) ? `= more than ${Math.round(afterHours * 100) / 100} hours` : '')}
       </div>
     </section>

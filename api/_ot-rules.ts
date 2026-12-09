@@ -74,9 +74,17 @@ export function classifyDay(date: string, isWorking: (date: string) => boolean, 
 
 // A long stretch of work includes the rest, which is not counted when more than the set time was worked.
 // This is on every kind of day: on a normal day it is the OT after the shift (a short OT has no rest in it, a long one does).
+// A shift is 12 hours: one rest for each shift worked. Above the set time (5 h) one rest is taken off, and one more for every further 12 h
+// (24 h worked = two 12 h shifts = 2 h rest; 15 h or 17 h = 1 h; 18 h = 2 h).
+export const REST_EVERY_MINUTES = 12 * 60;
+export function restOffMinutes(grossMinutes: number, policy: OtPolicy = DEFAULT_OT_POLICY) {
+  const gross = wholeHours(grossMinutes, policy);
+  if (gross <= policy.restAfterMinutes) return 0;
+  return policy.restMinutes * (1 + Math.floor((gross - policy.restAfterMinutes - 1) / REST_EVERY_MINUTES));
+}
 export function netMinutes(_kind: DayKind, grossMinutes: number, policy: OtPolicy = DEFAULT_OT_POLICY) {
   const gross = wholeHours(grossMinutes, policy);
-  return gross > policy.restAfterMinutes ? gross - policy.restMinutes : gross;
+  return gross - restOffMinutes(gross, policy);
 }
 
 // What is paid: hours at a rate. Fixed amounts for a day (a rest day up to half or a full day, a public holiday up to its normal hours) are written as the equal hours at the rate that gives the same pay.
@@ -124,10 +132,11 @@ export function otSummary(kind: DayKind, grossMinutes: number, policy: OtPolicy 
 }
 
 // The pay line for an OT that is already decided: the hours counted and what they are paid, from the saved parts.
-export function paySummary(dayKind: DayKind, netMinutes: number, parts: OtPart[], restTaken = false, policy: OtPolicy = DEFAULT_OT_POLICY) {
+export function paySummary(dayKind: DayKind, netMinutes: number, parts: OtPart[], restTaken: boolean | number = false, policy: OtPolicy = DEFAULT_OT_POLICY) {
   // Only a public holiday pays 2.0x or 3.0x on a day that is shown as a normal or off day (a shift worked on a public holiday).
   const kind: DayKind = (dayKind === 'normal' || dayKind === 'off') && parts.some((part) => part.multiplier >= 2) ? 'ph' : dayKind;
-  const worked = restTaken ? `${hoursText(netMinutes)} (${hoursText(policy.restMinutes)} rest not counted)` : hoursText(netMinutes);
+  const rest = typeof restTaken === 'number' ? restTaken : restTaken ? policy.restMinutes : 0;
+  const worked = rest > 0 ? `${hoursText(netMinutes)} (${hoursText(rest)} rest not counted)` : hoursText(netMinutes);
   return `${KIND_NAME[kind]} · ${worked} · ${payText(kind, netMinutes, parts, policy)}`;
 }
 

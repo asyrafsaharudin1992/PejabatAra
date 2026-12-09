@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { NEW_CODE } from '../src/lib/shiftCodes.js';
 import { branchId } from './_office-db.js';
 import { isMissedClock, missedStillOpen, needsOtHours } from '../src/lib/attendanceRequests.js';
-import { classifyDay, cleanPolicy, DEFAULT_OT_POLICY, netMinutes, otParts, otSummary, parseVersions, paySummary, pickPolicy, wholeHours, type DayKind, type OtPart, type OtPolicy, type OtPolicyVersion } from './_ot-rules.js';
+import { classifyDay, cleanPolicy, restOffMinutes, DEFAULT_OT_POLICY, netMinutes, otParts, otSummary, parseVersions, paySummary, pickPolicy, wholeHours, type DayKind, type OtPart, type OtPolicy, type OtPolicyVersion } from './_ot-rules.js';
 
 // Attendance. Staff clock in and out on their own phone (Individual Sign In); HR sets where clocking is allowed and sees
 // the day and the month. Rules follow Infotech and HR's answers:
@@ -396,7 +396,7 @@ async function otDetails(db: any, lines: OtLine[]) {
       const saved = decided.get(`${person.id}|${line.work_date}`);
       if (saved && saved.status === 'approved') {
         const net = Number(saved.approved_minutes || 0), gross = Number(saved.captured_minutes || 0);
-        pay = paySummary(kind, net, Array.isArray(saved.parts) && saved.parts.length ? saved.parts : [{ minutes: net, multiplier: Number(saved.multiplier) }], net < gross && gross - net === policy.restMinutes && gross > policy.restAfterMinutes, policy);
+        pay = paySummary(kind, net, Array.isArray(saved.parts) && saved.parts.length ? saved.parts : [{ minutes: net, multiplier: Number(saved.multiplier) }], net < gross && gross - net === restOffMinutes(gross, policy) ? gross - net : 0, policy);
       } else pay = otSummary(kind, line.asked, policy);
     } else {
       const hasClocks = Boolean(day?.inAt && day?.outAt), shown = day ? (kind === 'ph' ? Math.max(day.otCounted, wholeHours(day.worked, policy)) : day.otCounted) : 0;

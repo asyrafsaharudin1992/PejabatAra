@@ -13,6 +13,13 @@ assert.equal(netMinutes('normal', 3 * H), 3 * H);
 assert.equal(netMinutes('normal', 12 * H), 11 * H);
 assert.equal(netMinutes('normal', 9 * H), 8 * H);
 assert.equal(netMinutes('normal', 5 * H), 5 * H);
+// One rest per 12 h shift: a second hour only above 17 h (5 h + 12 h).
+assert.equal(netMinutes('off', 15 * H), 14 * H);
+assert.equal(netMinutes('off', 17 * H), 16 * H);
+assert.equal(netMinutes('off', 18 * H), 16 * H);
+assert.equal(netMinutes('off', 24 * H), 22 * H);
+assert.equal(netMinutes('off', 30 * H), 27 * H);
+assert.match(paySummary('off', 22 * H, [{ minutes: 22 * H, multiplier: 1.5 }], 2 * H), /22 h \(2 h rest not counted\)/);
 
 // Normal day, after the shift: 3 hours at 1.5x (9am-6pm shift, stayed until 9pm).
 assert.deepEqual(otParts('normal', 3 * H + 20), [{ minutes: 3 * H, multiplier: 1.5 }]);
