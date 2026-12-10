@@ -543,6 +543,9 @@ async function incentiveSummaryData(db: any, month: string) {
   const careBy = new Map<string, number>(); for (const row of careRows) careBy.set(row.staff_id, (careBy.get(row.staff_id) || 0) + Number(row.amount || 0));
   let extras: Record<string, any> = {};
   try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_extras').maybeSingle(); extras = data?.payload?.months?.[month] || {}; } } catch { /* nothing typed yet */ }
+  let commissionSettings: any = {};
+  try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'sales_commission_settings').maybeSingle(); commissionSettings = data?.payload || {}; } } catch { /* defaults */ }
+  const commissionRate = Number(commissionSettings.rate) > 0 ? Number(commissionSettings.rate) : 3;
   const r2 = (value: number) => Math.round(value * 100) / 100;
   // The Staff of the Month (from the posters saved in Miscellaneous > SOTM) get the SOTM amount without a claim; a claim for code C is then not counted twice.
   const sotm = await sotmWinnersFromPosters(db, month), SOTM_AMOUNT = await sotmAmount(db, month);
@@ -554,9 +557,6 @@ async function incentiveSummaryData(db: any, month: string) {
     const entries = (claimBy.get(p.assessment_staff_id) || []).filter((entry: any) => entry?.review === 'approved');
     const sum = (list: any[]) => r2(list.reduce((total, entry) => total + Number(entry.rm || 0), 0));
     const doctor = entries.filter((entry: any) => entry.form === 'doctor'), staffEntries = entries.filter((entry: any) => entry.form !== 'doctor');
-  let commissionSettings: any = {};
-  try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'sales_commission_settings').maybeSingle(); commissionSettings = data?.payload || {}; } } catch { /* defaults */ }
-  const commissionRate = Number(commissionSettings.rate) > 0 ? Number(commissionSettings.rate) : 3;
     const typed = extras[p.employee_code] || {};
     const money = (value: unknown) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? r2(n) : 0; };
     const row = {
@@ -1139,17 +1139,6 @@ export async function hrHandler(req: any, res: any) {
       if (error) throw error;
       return res.status(200).json({ success: true });
     }
-    // Incentives HR adds to the staff form or the doctor form (they apply at once). A code is hidden, never deleted, so old claims keep their name.
-    if (req.method === 'GET' && action === 'incentive_codes') return res.status(200).json({ extraCodes: await extraIncentiveCodes(db) });
-    if (req.method === 'POST' && action === 'incentive_code_save') {
-      const form = body.form === 'doctor' ? 'doctor' : 'staff';
-      const code = text(body.code, 10).toUpperCase(), name = text(body.name, 120), group = text(body.group, 60);
-      const ownAmount = body.ownAmount === true, needsPatient = form === 'staff' && body.needsPatient === true;
-      const rate = ownAmount ? 0 : Math.round(Number(body.rate) * 100) / 100;
-      if (!/^[A-Z0-9-]{1,10}$/.test(code)) throw fail(400, 'The code can have letters, numbers and a dash, up to 10 characters.');
-      if (!name) throw fail(400, 'Type the name of the incentive.');
-      if (!group) throw fail(400, 'Choose or type the group.');
-      if (!ownAmount && (!Number.isFinite(rate) || rate <= 0 || rate > 2000)) throw fail(400, 'Enter the rate in RM (more than 0, up to 2000).');
     // Sales commission settings: the rate (%) and each doctor's minimum sales, kept by staff code (they apply to every month).
     if (req.method === 'POST' && action === 'sales_commission_settings_save') {
       if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
@@ -1169,6 +1158,17 @@ export async function hrHandler(req: any, res: any) {
       if (error) throw error;
       return res.status(200).json({ success: true });
     }
+    // Incentives HR adds to the staff form or the doctor form (they apply at once). A code is hidden, never deleted, so old claims keep their name.
+    if (req.method === 'GET' && action === 'incentive_codes') return res.status(200).json({ extraCodes: await extraIncentiveCodes(db) });
+    if (req.method === 'POST' && action === 'incentive_code_save') {
+      const form = body.form === 'doctor' ? 'doctor' : 'staff';
+      const code = text(body.code, 10).toUpperCase(), name = text(body.name, 120), group = text(body.group, 60);
+      const ownAmount = body.ownAmount === true, needsPatient = form === 'staff' && body.needsPatient === true;
+      const rate = ownAmount ? 0 : Math.round(Number(body.rate) * 100) / 100;
+      if (!/^[A-Z0-9-]{1,10}$/.test(code)) throw fail(400, 'The code can have letters, numbers and a dash, up to 10 characters.');
+      if (!name) throw fail(400, 'Type the name of the incentive.');
+      if (!group) throw fail(400, 'Choose or type the group.');
+      if (!ownAmount && (!Number.isFinite(rate) || rate <= 0 || rate > 2000)) throw fail(400, 'Enter the rate in RM (more than 0, up to 2000).');
       await extraIncentiveCodes(db);
       if (codesOf(form).some((item) => item.code === code)) throw fail(409, `The code ${code} is already used on this form. Choose another code.`);
       const { error } = await db.from('hr_incentive_codes').insert({ form, code, name, rate, group_name: group, own_amount: ownAmount, needs_patient: needsPatient, active: true, created_by: text(user.email || user.id, 120) });
