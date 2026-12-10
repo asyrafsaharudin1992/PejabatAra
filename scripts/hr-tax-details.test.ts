@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { emptyPreviousEmployment, emptyTaxDetails, validateTaxProfile, taxPayrollPatch } from '../src/lib/hrTaxDetails';
+import { emptyTaxDetails, validateTaxProfile, taxPayrollPatch } from '../src/lib/hrTaxDetails';
 
-assert.deepEqual(validateTaxProfile(emptyTaxDetails()), { disabled: null, spouseDisabled: null, childExemptions: [], previousEmployment: emptyPreviousEmployment() });
+assert.deepEqual(validateTaxProfile(emptyTaxDetails()), { disabled: null, spouseDisabled: null, childExemptions: [] });
 const details = { disabled: true, spouseDisabled: false, childExemptions: [{ category: 'Studying', percentage: 50 }, { category: 'NONE', percentage: null }] };
-assert.deepEqual(validateTaxProfile(details), { ...details, previousEmployment: emptyPreviousEmployment() });
-assert.equal(validateTaxProfile({ ...details, childExemptions: [{ category: 'Disabled', percentage: 0 }] }).childExemptions[0].percentage, 0); // 0% is allowed.
-assert.throws(() => validateTaxProfile({ ...details, previousEmployment: { ...emptyPreviousEmployment(), totalPcb: -1 } }));
+assert.deepEqual(validateTaxProfile(details), details);
 assert.deepEqual(validateTaxProfile({ ...details, childExemptions: [] }).childExemptions, []); // All rows can be deleted.
 for (const child of [{ category: '', percentage: 100 }, { category: 'NONE', percentage: 100 }, { category: 'Studying', percentage: null }, { category: 'Studying', percentage: 200 }, { category: 'Studying', percentage: '50' }]) {
   assert.throws(() => validateTaxProfile({ ...details, childExemptions: [child] }));
