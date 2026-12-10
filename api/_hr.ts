@@ -558,14 +558,16 @@ async function incentiveSummaryData(db: any, month: string) {
     const money = (value: unknown) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? r2(n) : 0; };
     const row = {
       id: p.id, code: p.employee_code, name: p.full_name, company: p.company, ic: p.ic_no || p.passport_no || '', joinDate: p.join_date || '',
-      salesCommission: r2(doctor.reduce((total: number, entry: any) => total + Number(entry.commission || 0), 0)), bonus: money(typed.bonus),
+      // HR may type the sales commission in the summary; a typed amount replaces the one the doctor entered in the claim (blank = the claim's amount).
+      claimCommission: r2(doctor.reduce((total: number, entry: any) => total + Number(entry.commission || 0), 0)), commissionTyped: money(typed.commission), bonus: money(typed.bonus),
       sotm: sotm.ids.has(p.id) || manualCodes.has(p.employee_code) ? SOTM_AMOUNT : sum(staffEntries.filter((entry: any) => entry.code === 'C')), special: sum(staffEntries.filter((entry: any) => SPECIAL.has(entry.code))), trainer: sum(staffEntries.filter((entry: any) => entry.code === 'A')),
       night: sum(staffEntries.filter((entry: any) => entry.code === 'B')), care: r2(careBy.get(p.assessment_staff_id) || 0), outstanding: money(typed.outstanding),
       doctor: sum(doctor), ca: sum(staffEntries.filter((entry: any) => CA.has(entry.code))), other: sum(staffEntries.filter((entry: any) => !CA.has(entry.code) && !SPECIAL.has(entry.code) && !['A', 'B', 'C'].includes(entry.code))),
       deduction: money(typed.deduction),
     };
-    const total = r2(row.salesCommission + row.bonus + row.sotm + row.special + row.trainer + row.night + row.care + row.outstanding + row.doctor + row.ca + row.other);
-    return { ...row, total, nett: r2(total - row.deduction) };
+    const salesCommission = row.commissionTyped > 0 ? row.commissionTyped : row.claimCommission;
+    const total = r2(salesCommission + row.bonus + row.sotm + row.special + row.trainer + row.night + row.care + row.outstanding + row.doctor + row.ca + row.other);
+    return { ...row, salesCommission, total, nett: r2(total - row.deduction) };
   });
   return { month, rows, sotmUnmatched: sotm.unmatched };
 }
@@ -1119,12 +1121,12 @@ export async function hrHandler(req: any, res: any) {
       if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
       const month = text(body.month, 7);
       if (!/^\d{4}-\d{2}$/.test(month)) throw fail(400, 'Choose a month.');
-      const clean: Record<string, { bonus: number; outstanding: number; deduction: number }> = {};
+      const clean: Record<string, { bonus: number; outstanding: number; deduction: number; commission: number }> = {};
       const n = (value: unknown) => { const v = Math.round(Number(value) * 100) / 100; if (value === '' || value === null || value === undefined) return 0; if (!Number.isFinite(v) || v < 0 || v > 1000000) throw fail(400, 'Each amount must be a number from 0 to 1,000,000.'); return v; };
       for (const [code, value] of Object.entries(body.extras && typeof body.extras === 'object' ? body.extras : {}).slice(0, 500) as [string, any][]) {
         if (!/^[A-Za-z0-9-]{3,20}$/.test(code)) continue;
-        const next = { bonus: n(value?.bonus), outstanding: n(value?.outstanding), deduction: n(value?.deduction) };
-        if (next.bonus || next.outstanding || next.deduction) clean[code] = next;
+        const next = { bonus: n(value?.bonus), outstanding: n(value?.outstanding), deduction: n(value?.deduction), commission: n(value?.commission) };
+        if (next.bonus || next.outstanding || next.deduction || next.commission) clean[code] = next;
       }
       const branch = await branchId(db, 'AraOffice HR Private', true);
       const { data: existing } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_extras').maybeSingle();

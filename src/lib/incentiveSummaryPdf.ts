@@ -1,7 +1,7 @@
 // The Incentive Allowance summary, laid out like the sheet HR uses: one landscape page (or more) for each branch, a line for each person, and a Total line.
 export type IncentiveSummaryRow = {
   code: string; name: string; company: string; ic: string; joinDate: string;
-  salesCommission: number; bonus: number; sotm: number; special: number; trainer: number; night: number; care: number; outstanding: number; doctor: number; ca: number; other: number;
+  salesCommission: number; claimCommission?: number; bonus: number; sotm: number; special: number; trainer: number; night: number; care: number; outstanding: number; doctor: number; ca: number; other: number;
   total: number; deduction: number; nett: number;
 };
 export const AMOUNT_COLUMNS: { key: keyof IncentiveSummaryRow; label: string; w: number }[] = [
