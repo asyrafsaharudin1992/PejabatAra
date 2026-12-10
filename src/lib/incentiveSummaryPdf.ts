@@ -1,7 +1,7 @@
 // The Incentive Allowance summary, laid out like the sheet HR uses: one landscape page (or more) for each branch, a line for each person, and a Total line.
 export type IncentiveSummaryRow = {
   code: string; name: string; company: string; ic: string; joinDate: string;
-  salesCommission: number; claimCommission?: number; bonus: number; sotm: number; special: number; trainer: number; night: number; care: number; outstanding: number; doctor: number; ca: number; other: number;
+  salesCommission: number; claimCommission?: number; salesTotal?: number; minimum?: number; isDoctor?: boolean; bonus: number; sotm: number; special: number; trainer: number; night: number; care: number; outstanding: number; doctor: number; ca: number; other: number;
   total: number; deduction: number; nett: number;
 };
 export const AMOUNT_COLUMNS: { key: keyof IncentiveSummaryRow; label: string; w: number }[] = [
@@ -87,4 +87,32 @@ export function incentiveSummaryCsv(rows: IncentiveSummaryRow[], month: string):
   const lines: (string | number)[][] = [];
   for (const company of ['KJ', 'SK']) branchRows(rows, company).forEach((row, index) => lines.push([company, index + 1, row.name, row.ic, row.joinDate, ...AMOUNT_COLUMNS.map((col) => row[col.key] as number)]));
   return [[`Incentive Allowance ${monthShort(month)}`], head, ...lines].map((line) => line.map(cell).join(',')).join('\r\n');
+}
+
+// KOMISYEN JUALAN PEKERJA: one page for the month, a line for each doctor who has sales typed: Minimum, Jumlah (sales), Komisyen, and an empty Tarikh Bayaran to fill in by hand.
+export async function salesCommissionPdf(rows: IncentiveSummaryRow[], month: string): Promise<Blob> {
+  const { jsPDF } = await import('jspdf');
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const list = rows.filter((row) => row.isDoctor && Number(row.salesTotal) > 0);
+  const cols = [{ label: 'NAMA', w: 72, align: 'left' }, { label: 'MINIMUM', w: 26, align: 'right' }, { label: 'JUMLAH', w: 28, align: 'right' }, { label: 'KOMISYEN', w: 26, align: 'right' }, { label: 'TARIKH BAYARAN', w: 38, align: 'center' }] as const;
+  const width = cols.reduce((sum, col) => sum + col.w, 0), left = (210 - width) / 2, line = 7;
+  pdf.setFont('helvetica', 'bold'); pdf.setFontSize(11);
+  ['HSO HEALTHCARE SDN. BHD.', 'KOMISYEN JUALAN PEKERJA', monthShort(month)].forEach((text, index) => pdf.text(text, 105, 22 + index * 5.5, { align: 'center' }));
+  let y = 42; pdf.setLineWidth(0.5);
+  const drawRow = (cells: string[], bold: boolean) => {
+    pdf.setFont('helvetica', bold ? 'bold' : 'normal'); pdf.setFontSize(9.5);
+    let x = left;
+    cols.forEach((col, index) => {
+      pdf.setLineWidth(bold ? 0.5 : 0.2); pdf.rect(x, y, col.w, line);
+      const text = cells[index], at = col.align === 'left' ? x + 1.5 : col.align === 'right' ? x + col.w - 1.5 : x + col.w / 2;
+      if (text) pdf.text(text, at, y + 4.8, { align: col.align });
+      x += col.w;
+    });
+    y += line;
+  };
+  drawRow(cols.map((col) => col.label), true);
+  const name = (value: string) => { const upper = value.toUpperCase(); return /^DR\b/.test(upper) ? upper : `DR. ${upper}`; };
+  for (const row of list) drawRow([name(row.name), amount(row.minimum ?? 0), `RM ${amount(row.salesTotal ?? 0)}`, amount(row.salesCommission), ''], false);
+  if (!list.length) { pdf.setFont('helvetica', 'normal'); pdf.setFontSize(9.5); pdf.text('No sales typed for this month.', 105, y + 8, { align: 'center' }); }
+  return pdf.output('blob');
 }

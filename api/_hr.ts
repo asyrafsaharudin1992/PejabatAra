@@ -532,7 +532,7 @@ async function incentiveSummaryData(db: any, month: string) {
   if (!/^\d{4}-\d{2}$/.test(month)) throw fail(400, 'Choose a month.');
   const first = `${month}-01`, last = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10);
   const [peopleRead, claimRead, careRead] = await Promise.all([
-    db.from('hr_employees').select('id,assessment_staff_id,employee_code,full_name,company,ic_no,passport_no,join_date,resign_date,status').in('company', ['KJ', 'SK']).lte('join_date', last).order('company').order('employee_code').limit(1000),
+    db.from('hr_employees').select('id,assessment_staff_id,employee_code,full_name,company,ic_no,passport_no,join_date,resign_date,status,designation').in('company', ['KJ', 'SK']).lte('join_date', last).order('company').order('employee_code').limit(1000),
     db.from('incentive_claims').select('staff_id,entries').eq('month', month).not('hr_submitted_at', 'is', null).limit(1000),
     db.from('care_claims').select('staff_id,amount,status').eq('month', month).eq('status', 'approved').limit(500),
   ]);
@@ -554,22 +554,25 @@ async function incentiveSummaryData(db: any, month: string) {
     const entries = (claimBy.get(p.assessment_staff_id) || []).filter((entry: any) => entry?.review === 'approved');
     const sum = (list: any[]) => r2(list.reduce((total, entry) => total + Number(entry.rm || 0), 0));
     const doctor = entries.filter((entry: any) => entry.form === 'doctor'), staffEntries = entries.filter((entry: any) => entry.form !== 'doctor');
+  let commissionSettings: any = {};
+  try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'sales_commission_settings').maybeSingle(); commissionSettings = data?.payload || {}; } } catch { /* defaults */ }
+  const commissionRate = Number(commissionSettings.rate) > 0 ? Number(commissionSettings.rate) : 3;
     const typed = extras[p.employee_code] || {};
     const money = (value: unknown) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? r2(n) : 0; };
     const row = {
       id: p.id, code: p.employee_code, name: p.full_name, company: p.company, ic: p.ic_no || p.passport_no || '', joinDate: p.join_date || '',
-      // HR may type the sales commission in the summary; a typed amount replaces the one the doctor entered in the claim (blank = the claim's amount).
-      claimCommission: r2(doctor.reduce((total: number, entry: any) => total + Number(entry.commission || 0), 0)), commissionTyped: money(typed.commission), bonus: money(typed.bonus),
+      // Doctors: HR types the month's sales (Jumlah jualan); the commission is the rate (3%) of it when it reaches the doctor's minimum, else 0. With no sales typed, the commission the doctor entered in the claim is used.
+      claimCommission: r2(doctor.reduce((total: number, entry: any) => total + Number(entry.commission || 0), 0)), salesTotal: money(typed.sales), isDoctor: /\b(DR|DOCTOR|MEDICAL OFFICER|PEGAWAI PERUBATAN)\b/i.test(p.designation || '') || doctor.length > 0 || commissionSettings.minimums?.[p.employee_code] !== undefined, minimum: Number(commissionSettings.minimums?.[p.employee_code]) >= 0 && commissionSettings.minimums?.[p.employee_code] !== undefined ? r2(Number(commissionSettings.minimums[p.employee_code])) : 15000, bonus: money(typed.bonus),
       sotm: sotm.ids.has(p.id) || manualCodes.has(p.employee_code) ? SOTM_AMOUNT : sum(staffEntries.filter((entry: any) => entry.code === 'C')), special: sum(staffEntries.filter((entry: any) => SPECIAL.has(entry.code))), trainer: sum(staffEntries.filter((entry: any) => entry.code === 'A')),
       night: sum(staffEntries.filter((entry: any) => entry.code === 'B')), care: r2(careBy.get(p.assessment_staff_id) || 0), outstanding: money(typed.outstanding),
       doctor: sum(doctor), ca: sum(staffEntries.filter((entry: any) => CA.has(entry.code))), other: sum(staffEntries.filter((entry: any) => !CA.has(entry.code) && !SPECIAL.has(entry.code) && !['A', 'B', 'C'].includes(entry.code))),
       deduction: money(typed.deduction),
     };
-    const salesCommission = row.commissionTyped > 0 ? row.commissionTyped : row.claimCommission;
+    const salesCommission = row.salesTotal > 0 ? (row.salesTotal >= row.minimum ? r2(row.salesTotal * commissionRate / 100) : 0) : row.claimCommission;
     const total = r2(salesCommission + row.bonus + row.sotm + row.special + row.trainer + row.night + row.care + row.outstanding + row.doctor + row.ca + row.other);
     return { ...row, salesCommission, total, nett: r2(total - row.deduction) };
   });
-  return { month, rows, sotmUnmatched: sotm.unmatched };
+  return { month, rows, commissionRate, sotmUnmatched: sotm.unmatched };
 }
 
 // Incentive of a claim month already paid on a locked payslip (a leaver's final pay), by staff member. `except` leaves one payslip month out.
@@ -1121,12 +1124,12 @@ export async function hrHandler(req: any, res: any) {
       if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
       const month = text(body.month, 7);
       if (!/^\d{4}-\d{2}$/.test(month)) throw fail(400, 'Choose a month.');
-      const clean: Record<string, { bonus: number; outstanding: number; deduction: number; commission: number }> = {};
+      const clean: Record<string, { bonus: number; outstanding: number; deduction: number; sales: number }> = {};
       const n = (value: unknown) => { const v = Math.round(Number(value) * 100) / 100; if (value === '' || value === null || value === undefined) return 0; if (!Number.isFinite(v) || v < 0 || v > 1000000) throw fail(400, 'Each amount must be a number from 0 to 1,000,000.'); return v; };
       for (const [code, value] of Object.entries(body.extras && typeof body.extras === 'object' ? body.extras : {}).slice(0, 500) as [string, any][]) {
         if (!/^[A-Za-z0-9-]{3,20}$/.test(code)) continue;
-        const next = { bonus: n(value?.bonus), outstanding: n(value?.outstanding), deduction: n(value?.deduction), commission: n(value?.commission) };
-        if (next.bonus || next.outstanding || next.deduction || next.commission) clean[code] = next;
+        const next = { bonus: n(value?.bonus), outstanding: n(value?.outstanding), deduction: n(value?.deduction), sales: n(value?.sales) };
+        if (next.bonus || next.outstanding || next.deduction || next.sales) clean[code] = next;
       }
       const branch = await branchId(db, 'AraOffice HR Private', true);
       const { data: existing } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_extras').maybeSingle();
@@ -1147,6 +1150,25 @@ export async function hrHandler(req: any, res: any) {
       if (!name) throw fail(400, 'Type the name of the incentive.');
       if (!group) throw fail(400, 'Choose or type the group.');
       if (!ownAmount && (!Number.isFinite(rate) || rate <= 0 || rate > 2000)) throw fail(400, 'Enter the rate in RM (more than 0, up to 2000).');
+    // Sales commission settings: the rate (%) and each doctor's minimum sales, kept by staff code (they apply to every month).
+    if (req.method === 'POST' && action === 'sales_commission_settings_save') {
+      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+      const rate = Math.round(Number(body.rate) * 100) / 100;
+      if (!Number.isFinite(rate) || rate <= 0 || rate > 100) throw fail(400, 'The commission rate must be above 0 and at most 100 (%).');
+      const minimums: Record<string, number> = {};
+      for (const [code, value] of Object.entries(body.minimums && typeof body.minimums === 'object' ? body.minimums : {}).slice(0, 200) as [string, any][]) {
+        if (!/^[A-Za-z0-9-]{3,20}$/.test(code)) continue;
+        const amount = Math.round(Number(value) * 100) / 100;
+        if (!Number.isFinite(amount) || amount < 0 || amount > 100000000) throw fail(400, 'Each minimum must be a number from 0 upward.');
+        minimums[code] = amount;
+      }
+      const branch = await branchId(db, 'AraOffice HR Private', true);
+      const { data: existing } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'sales_commission_settings').maybeSingle();
+      const row: any = { branch_id: branch, state_key: 'sales_commission_settings', payload: { rate, minimums }, updated_at: now, updated_by: user.id };
+      const { error } = existing ? await db.from('portal_state').update(row).eq('branch_id', branch).eq('state_key', 'sales_commission_settings') : await db.from('portal_state').insert(row);
+      if (error) throw error;
+      return res.status(200).json({ success: true });
+    }
       await extraIncentiveCodes(db);
       if (codesOf(form).some((item) => item.code === code)) throw fail(409, `The code ${code} is already used on this form. Choose another code.`);
       const { error } = await db.from('hr_incentive_codes').insert({ form, code, name, rate, group_name: group, own_amount: ownAmount, needs_patient: needsPatient, active: true, created_by: text(user.email || user.id, 120) });
