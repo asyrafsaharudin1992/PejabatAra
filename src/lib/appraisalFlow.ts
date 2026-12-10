@@ -1,4 +1,4 @@
-// What happens to an appraisal after the marks: HR completes Bahagian 4, 6 and 7, three directors confirm in turn (Bahagian 8), which completes it.
+// What happens to an appraisal after the marks: HR does Bahagian 3 only; each of the three directors fills Bahagian 4, 6 and 7 on their own turn and confirms (Bahagian 8). A director sees only their own part; the last director also sees the others, and the last director's part is the final one.
 // Bahagian 5 (employee feedback) is not used.
 export type HrPart = { position?: number; demerit?: string; training: string[]; career: string[]; proposals: string[]; newTitle: string; reason: string; now: Record<string, string>; next: Record<string, string> };
 export type Approval = { id: string; comment: string; at: string; signature?: string };

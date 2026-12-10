@@ -43,7 +43,7 @@ async function findDirectors(db: any, subject: string) {
 }
 
 // One appraisal with every rater's marks, for the HR officer, a director or Office HR. `editable` adds the current pay for HR's Part 7.
-async function fullRecord(db: any, row: any, editable: boolean) {
+async function fullRecord(db: any, row: any, editable: boolean, viewerId: string | null = null) {
   const [raters, approvals] = await Promise.all([
     db.from('hr_appraisal_raters').select(`${RATER},marks`).eq('appraisal_id', row.id).order('part').order('seq').then(must),
     db.from('hr_appraisal_approvals').select('*').eq('appraisal_id', row.id).order('seq').then(must),
@@ -53,7 +53,8 @@ async function fullRecord(db: any, row: any, editable: boolean) {
   for (const item of raters) people[item.employee_id] = { name: item.rater_name, title: item.job_title };
   for (const item of directors) people[item.id] = { name: item.name, title: item.designation };
   let payNow: Record<string, string> | null = null;
-  if (editable && row.stage === 'hr') {
+  const open = approvals.find((item) => !item.signed_at), onTurn = Boolean(viewerId) && row.stage === 'director' && open?.employee_id === viewerId;
+  if ((editable && row.stage === 'hr') || onTurn) {
     const person = must(await db.from('hr_employees').select('basic_salary,fixed_allowances').eq('id', row.employee_id).maybeSingle()) as any;
     payNow = currentPay(Number(person?.basic_salary) || 0, person?.fixed_allowances || []);
   }
@@ -63,7 +64,10 @@ async function fullRecord(db: any, row: any, editable: boolean) {
     // Marks a rater has saved but not submitted stay with that rater.
     marks: Object.fromEntries(raters.filter((item) => item.submitted_at).map((item) => [`${item.part}:${item.employee_id}`, item.marks || []])),
     submitted: raters.filter((item) => item.submitted_at).map((item) => `${item.part}:${item.employee_id}`),
-    people, hr: row.hr_part || {}, payNow,
+    // The directors' own parts stay private: a director sees only theirs, and the last director also sees the others'.
+    people, hr: (({ dirParts, ...rest }) => rest)(row.hr_part || {}), payNow,
+    myPart: viewerId ? row.hr_part?.dirParts?.[viewerId] || null : null,
+    others: viewerId && approvals.length && approvals[approvals.length - 1].employee_id === viewerId ? approvals.filter((item) => item.employee_id !== viewerId && row.hr_part?.dirParts?.[item.employee_id]).map((item) => ({ id: item.employee_id, part: row.hr_part.dirParts[item.employee_id] })) : [],
     returned: row.return_reason ? { by: row.returned_by, reason: row.return_reason } : null,
     directors: directors.map(({ id, office, designation }) => ({ id, office, designation })),
     approvals: approvals.filter((item) => item.signed_at).map((item) => ({ id: item.employee_id, comment: item.comment, at: new Date(item.signed_at).toLocaleDateString('en-GB', { timeZone: 'Asia/Kuala_Lumpur' }), signature: item.signature || '' })),
@@ -77,7 +81,14 @@ const loadAppraisal = async (db: any, id: unknown) => {
   return row;
 };
 
-// HR's Bahagian 4, 6 and 7 as typed: only the known fields, within their lengths.
+// A director's Bahagian 4, 6 and 7 as typed: only the known fields, within their lengths.
+function cleanPart(input: any) {
+  const list = (value: unknown, allowed: string[]) => (Array.isArray(value) ? value : []).filter((item) => allowed.includes(item));
+  const pay = (value: any) => Object.fromEntries(PAY_ROWS.flatMap((row) => { const amount = String(value?.[row] ?? '').trim(); return amount && Number(amount) >= 0 && Number(amount) < 1e7 ? [[row, amount]] : []; }));
+  return { training: [0, 1, 2].map((index) => text(input?.training?.[index], 200)), career: list(input?.career, CAREER), proposals: list(input?.proposals, PROPOSALS), newTitle: text(input?.newTitle, 120), reason: text(input?.reason, 1000), now: pay(input?.now), next: pay(input?.next) };
+}
+
+// HR's Bahagian 3 (position rate and demerit) as typed: only the known fields, within their lengths.
 function cleanHr(input: any): HrPart {
   const list = (value: unknown, allowed: string[]) => (Array.isArray(value) ? value : []).filter((item) => allowed.includes(item));
   const pay = (value: any) => Object.fromEntries(PAY_ROWS.flatMap((row) => { const amount = String(value?.[row] ?? '').trim(); return amount && Number(amount) >= 0 && Number(amount) < 1e7 ? [[row, amount]] : []; }));
@@ -96,7 +107,8 @@ const isHrWork = (action: string) => action === 'appraisal_hr_save' || action ==
 async function hrWork(db: any, row: any, action: string, body: any) {
   if (row.stage !== 'hr') throw fail(409, 'This appraisal is not with HR now.');
   const hr = cleanHr(body.hr);
-  if (action === 'appraisal_hr_save') { must(await db.from('hr_appraisals').update({ hr_part: hr, updated_at: now() }).eq('id', row.id).eq('stage', 'hr')); return; }
+  const kept = { ...(row.hr_part || {}), ...(hr.position !== undefined ? { position: hr.position } : {}), demerit: hr.demerit };
+  if (action === 'appraisal_hr_save') { must(await db.from('hr_appraisals').update({ hr_part: kept, updated_at: now() }).eq('id', row.id).eq('stage', 'hr')); return; }
   const raters = must(await db.from('hr_appraisal_raters').select('part,marks,submitted_at').eq('appraisal_id', row.id)) as any[];
   const form = row.questions as AppraisalForm;
   if (raters.some((item) => !item.submitted_at || !complete(form, item.part, item.marks))) throw fail(409, 'All raters must finish first.');
@@ -106,7 +118,7 @@ async function hrWork(db: any, row: any, action: string, body: any) {
   if (directors.length < DIRECTORS.length - (DIRECTORS.some(([title]) => title.test(row.designation)) ? 1 : 0)) throw fail(409, 'COO, CHRO or CEO not found in the staff list.');
   const scoreA = partScore(form, 'A', raters.filter((item) => item.part === 'A').map((item) => item.marks)).total, scoreB = partScore(form, 'B', raters.filter((item) => item.part === 'B').map((item) => item.marks)).total;
   const result = { scoreA, scoreB, total: scoreA + scoreB, rate: RATES[hr.position].rate, demerit: Number(hr.demerit) || 0, increment: increment(scoreA + scoreB, RATES[hr.position].rate, Number(hr.demerit) || 0) };
-  const sent = must(await db.from('hr_appraisals').update({ stage: 'director', hr_part: hr, result, sent_at: now(), returned_by: '', return_reason: '', updated_at: now() }).eq('id', row.id).eq('stage', 'hr').select('id')) as any[];
+  const sent = must(await db.from('hr_appraisals').update({ stage: 'director', hr_part: kept, result, sent_at: now(), returned_by: '', return_reason: '', updated_at: now() }).eq('id', row.id).eq('stage', 'hr').select('id')) as any[];
   if (!sent.length) throw fail(409, 'This appraisal is not with HR now.');
   must(await db.from('hr_appraisal_approvals').delete().eq('appraisal_id', row.id));
   must(await db.from('hr_appraisal_approvals').insert(directors.map((item, index) => ({ appraisal_id: row.id, seq: index + 1, employee_id: item.id, director_name: item.name, job_title: item.designation, office: item.office }))));
@@ -171,7 +183,7 @@ export async function appraisalStaffAction(req: any, res: any, db: any, staff: {
   const reply = async () => {
     const fresh = await loadAppraisal(db, row.id);
     const chain = must(await db.from('hr_appraisal_approvals').select('employee_id,signed_at').eq('appraisal_id', row.id).order('seq')) as any[];
-    return res.status(200).json({ record: await fullRecord(db, fresh, officer), role: officer && fresh.stage === 'hr' ? 'hr' : fresh.stage === 'director' && chain.find((item) => !item.signed_at)?.employee_id === me.id ? 'director' : 'view' });
+    return res.status(200).json({ record: await fullRecord(db, fresh, officer, director ? me.id : null), role: officer && fresh.stage === 'hr' ? 'hr' : fresh.stage === 'director' && chain.find((item) => !item.signed_at)?.employee_id === me.id ? 'director' : 'view' });
   };
   if (!officer && !director) throw fail(403, 'Access restricted.');
   if (req.method === 'GET' && action === 'appraisal_get') return await reply();
@@ -179,6 +191,15 @@ export async function appraisalStaffAction(req: any, res: any, db: any, staff: {
   if (req.method === 'POST' && isHrWork(action)) {
     if (!officer) throw fail(403, 'Only the HR officer does this part.');
     await hrWork(db, row, action, body);
+    return await reply();
+  }
+
+  // A director's draft of Bahagian 4, 6 and 7, kept for their own turn only.
+  if (req.method === 'POST' && action === 'appraisal_dir_save') {
+    const turn = approvals.find((item) => !item.signed_at);
+    if (row.stage !== 'director' || turn?.employee_id !== me.id) throw fail(409, 'It is not your turn.');
+    const hrPart = { ...(row.hr_part || {}), dirParts: { ...(row.hr_part?.dirParts || {}), [me.id]: cleanPart(body.part) } };
+    must(await db.from('hr_appraisals').update({ hr_part: hrPart, updated_at: now() }).eq('id', row.id).eq('stage', 'director'));
     return await reply();
   }
 
@@ -195,8 +216,12 @@ export async function appraisalStaffAction(req: any, res: any, db: any, staff: {
     }
     const signature = String(body.signature || '');
     if (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(signature) || signature.length > 300_000) throw fail(400, 'Draw your signature.');
+    // Each director fills Bahagian 4, 6 and 7 on their own turn. Only the last director sees the others; the last director's part is the final one.
+    const mine = cleanPart(body.part), last = approvals.filter((item) => !item.signed_at).length === 1;
+    const hrPart = { ...(row.hr_part || {}), dirParts: { ...(row.hr_part?.dirParts || {}), [me.id]: mine }, ...(last ? mine : {}) };
+    must(await db.from('hr_appraisals').update({ hr_part: hrPart, updated_at: now() }).eq('id', row.id).eq('stage', 'director'));
     must(await db.from('hr_appraisal_approvals').update({ comment, signature, signed_at: now() }).eq('id', turn.id).is('signed_at', null));
-    if (approvals.filter((item) => !item.signed_at).length === 1) must(await db.from('hr_appraisals').update({ stage: 'completed', completed_at: now(), updated_at: now() }).eq('id', row.id).eq('stage', 'director'));
+    if (last) must(await db.from('hr_appraisals').update({ stage: 'completed', completed_at: now(), updated_at: now() }).eq('id', row.id).eq('stage', 'director'));
     return await reply();
   }
   throw fail(404, 'Unknown appraisal action.');
