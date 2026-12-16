@@ -479,13 +479,24 @@ async function supervisorDecide(db: any, id: string, decision: string, note: str
   const { error } = await db.from('hr_attendance_requests').update(patch).eq('id', id).eq('status', 'pending');
   if (error) throw error;
 }
-async function hrDecide(db: any, id: string, decision: string, note: string, by: string, _rate: number, minutes: unknown) {
+// `override` (HR only): HR pays exactly these whole hours, whatever the staff asked for or the clocks show, with no rest taken off, and must say why.
+// It is for a case like cover staff approved by management; the reason is kept on the request and on the OT line.
+async function hrDecide(db: any, id: string, decision: string, note: string, by: string, _rate: number, minutes: unknown, override?: { hours?: unknown; reason?: unknown } | null) {
   if (!['approved', 'rejected'].includes(decision)) throw fail(400, 'Choose approve or reject.');
   const request = await readRequest(db, id);
   if (!['pending', 'supervisor_approved'].includes(request.status)) throw fail(409, 'This request has already been decided.');
   const requested = Number(request.ot_minutes || 0);
   const rules = await loadRules(db), policy = rules.policyFor(request.work_date);
-  if (decision === 'approved' && requested <= 0 && needsOtHours(String(request.reason || ''))) throw fail(400, 'This OT request has no OT hours, so approving it would pay nothing. Reject it and ask the staff member to send it again with the hours.');
+  let ov: { hours: number; reason: string } | null = null;
+  if (decision === 'approved' && override) {
+    const hours = Number(override.hours), reason = text(override.reason, 200);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 16) throw fail(400, 'HR override: enter whole hours from 1 to 16.');
+    if (reason.length < 5) throw fail(400, 'HR override: write the reason (at least 5 characters).');
+    if (isMissedClock(String(request.reason || ''))) throw fail(400, 'HR override is for OT requests, not missed clocks.');
+    ov = { hours, reason };
+    note = text(`HR override: ${hours} h paid in full, no rest taken off. ${reason}`, 300);
+  }
+  if (!ov && decision === 'approved' && requested <= 0 && needsOtHours(String(request.reason || ''))) throw fail(400, 'This OT request has no OT hours, so approving it would pay nothing. Reject it and ask the staff member to send it again with the hours.');
   // The person may have clocked after sending the request: HR then chooses which time is right, so there are never two.
   if (decision === 'approved' && isMissedClock(String(request.reason || ''))) {
     const { data: one } = await db.from('hr_employees').select(PERSON).eq('id', request.employee_id).maybeSingle();
@@ -494,8 +505,8 @@ async function hrDecide(db: any, id: string, decision: string, note: string, by:
     if (clash) throw fail(409, `${one.full_name} already has a clock ${clash.kind} at ${clash.at} on ${String(request.work_date).split('-').reverse().join('/')}. If ${clash.asked} is correct, delete the ${clash.at} clock first, then approve. Otherwise reject this request.`);
   }
   // The hours the person applied for (in whole blocks). The rate and the rest are worked out from the kind of day, not chosen.
-  const gross = decision === 'approved' && requested > 0 ? wholeHours(Math.min(requested, Math.round(Number(minutes ?? requested))), policy) : 0;
-  if (decision === 'approved' && requested > 0 && gross < policy.minMinutes) throw fail(400, `OT is counted in whole hours, at least ${hoursMinutesText(policy.minMinutes)}.`);
+  const gross = ov ? ov.hours * 60 : decision === 'approved' && requested > 0 ? wholeHours(Math.min(requested, Math.round(Number(minutes ?? requested))), policy) : 0;
+  if (!ov && decision === 'approved' && requested > 0 && gross < policy.minMinutes) throw fail(400, `OT is counted in whole hours, at least ${hoursMinutesText(policy.minMinutes)}.`);
   let pay: { kind: DayKind; net: number; parts: OtPart[] } | null = null;
   if (gross > 0) {
     const { data: one } = await db.from('hr_employees').select(PERSON).eq('id', request.employee_id).maybeSingle();
@@ -503,12 +514,12 @@ async function hrDecide(db: any, id: string, decision: string, note: string, by:
     // Never more than the clocks and the roster show (when both clocks are there).
     if (hasNoOt(one)) throw fail(400, 'This staff member has flexible hours or is a doctor, so there is no OT. Reject the request.');
     const clock = await clockOtFor(db, one, request.work_date, rules);
-    const allowed = clock.hasClocks ? Math.min(gross, clock.counted) : gross;
+    const allowed = ov ? gross : clock.hasClocks ? Math.min(gross, clock.counted) : gross;
     if (allowed < policy.minMinutes) throw fail(400, `The clocks and roster show less than ${hoursMinutesText(policy.minMinutes)} of extra time that day. Reject it, or fix the clock first.`);
-    pay = await otDecision(db, one, request.work_date, allowed, policy);
+    pay = await otDecision(db, one, request.work_date, allowed, ov ? { ...policy, restMinutes: 0 } : policy);
     if (!pay.parts.length) throw fail(400, `OT is counted in whole hours, at least ${hoursMinutesText(policy.minMinutes)}.`);
   }
-  const { error } = await db.from('hr_attendance_requests').update({ status: decision, decided_by: by, decided_at: new Date().toISOString(), decision_note: note, ot_multiplier: pay ? pay.parts[0].multiplier : null }).eq('id', id).in('status', ['pending', 'supervisor_approved']);
+  const { error } = await db.from('hr_attendance_requests').update({ status: decision, decided_by: by, decided_at: new Date().toISOString(), decision_note: note, ot_multiplier: pay ? pay.parts[0].multiplier : null, ...(ov ? { ot_minutes: gross } : {}) }).eq('id', id).in('status', ['pending', 'supervisor_approved']);
   if (error) throw error;
   if (decision !== 'approved') return;
   await applyRequest(db, request);
@@ -517,7 +528,7 @@ async function hrDecide(db: any, id: string, decision: string, note: string, by:
     const { data: one } = await db.from('hr_employees').select(PERSON).eq('id', request.employee_id).maybeSingle();
     let captured = gross;
     if (one) { const day = ((await buildDays(db, [one], request.work_date, request.work_date, rules)).get(request.employee_id) || [])[0]; captured = Math.max(day?.otCounted || 0, gross); }
-    const { error: otError } = await db.from('hr_attendance_ot').upsert({ employee_id: request.employee_id, work_date: request.work_date, captured_minutes: captured, status: 'approved', approved_minutes: pay.net, multiplier: pay.parts[0].multiplier, parts: pay.parts, note: text(`Requested by staff. ${otSummary(pay.kind, gross, policy)}. ${note}`, 300), decided_by: by, decided_at: new Date().toISOString() }, { onConflict: 'employee_id,work_date' });
+    const { error: otError } = await db.from('hr_attendance_ot').upsert({ employee_id: request.employee_id, work_date: request.work_date, captured_minutes: captured, status: 'approved', approved_minutes: pay.net, multiplier: pay.parts[0].multiplier, parts: pay.parts, note: text(`Requested by staff. ${otSummary(pay.kind, gross, ov ? { ...policy, restMinutes: 0 } : policy)}. ${note}`, 300), decided_by: by, decided_at: new Date().toISOString() }, { onConflict: 'employee_id,work_date' });
     if (otError) throw otError;
   }
 }
@@ -1159,7 +1170,7 @@ export async function attendanceHrAction(req: any, res: any, db: any, action: st
     return res.status(200).json({ success: true });
   }
   if (req.method === 'POST' && action === 'attendance_request_decide') {
-    await hrDecide(db, text(body.id, 60), String(body.decision), text(body.note, 300), userLabel || 'HR', Number(body.rate), body.minutes);
+    await hrDecide(db, text(body.id, 60), String(body.decision), text(body.note, 300), userLabel || 'HR', Number(body.rate), body.minutes, body.override && typeof body.override === 'object' ? body.override : null);
     return res.status(200).json({ success: true });
   }
 
