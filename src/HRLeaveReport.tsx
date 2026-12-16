@@ -7,7 +7,6 @@ import { officeFetch } from './lib/officeApi';
 import { card } from './AssessmentStaff';
 import { HRLeaveConsolidate } from './HRLeaveConsolidate';
 import { HRLeaveCredit } from './HRLeaveCredit';
-import { HRLeaveGcr } from './HRLeaveGcr';
 import { HRLeaveStatusReport } from './HRLeaveStatusReport';
 import { PeriodPicker, type Period } from './PeriodPicker';
 
@@ -142,9 +141,9 @@ export function LeaveHistory({ onError }: { onError: (message: string) => void }
 
 // Reports tab: the Leave History Report (printable pages) and the Leave Consolidate Report (table and Excel).
 export function HRLeaveReport({ onError }: { onError: (message: string) => void }) {
-  const [which, setWhich] = useState<'history' | 'consolidate' | 'credit' | 'gcr' | 'status'>('consolidate');
+  const [which, setWhich] = useState<'history' | 'consolidate' | 'credit' | 'status'>('consolidate');
   return <div className="space-y-5">
-    <SubTabs className="print:hidden" active={which} onSelect={setWhich} tabs={[{ id: 'consolidate', label: 'Leave Consolidate', short: 'Consolidate' }, { id: 'credit', label: 'Credit Annual Leave', short: 'Credit' }, { id: 'gcr', label: 'GCR' }, { id: 'history', label: 'Leave History', short: 'History' }, { id: 'status', label: 'Leave Status', short: 'Status' }]} />
-    {which === 'consolidate' ? <HRLeaveConsolidate onError={onError} /> : which === 'credit' ? <HRLeaveCredit onError={onError} /> : which === 'gcr' ? <HRLeaveGcr onError={onError} /> : which === 'status' ? <HRLeaveStatusReport onError={onError} /> : <LeaveHistory onError={onError} />}
+    <SubTabs className="print:hidden" active={which} onSelect={setWhich} tabs={[{ id: 'consolidate', label: 'Leave Consolidate', short: 'Consolidate' }, { id: 'credit', label: 'Credit Annual Leave', short: 'Credit' }, { id: 'history', label: 'Leave History', short: 'History' }, { id: 'status', label: 'Leave Status', short: 'Status' }]} />
+    {which === 'consolidate' ? <HRLeaveConsolidate onError={onError} /> : which === 'credit' ? <HRLeaveCredit onError={onError} /> : which === 'status' ? <HRLeaveStatusReport onError={onError} /> : <LeaveHistory onError={onError} />}
   </div>;
 }
