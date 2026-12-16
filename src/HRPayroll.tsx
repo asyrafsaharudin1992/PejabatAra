@@ -181,7 +181,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
         <button type="button" disabled={Boolean(busy) || locked} onClick={fillOt} title="Fills the OT hour columns from OT approved in Attendance, and the Unpaid days from approved unpaid leave, for this pay period" className="rounded-xl border border-slate-200 bg-white px-5 py-2.5 text-sm font-bold text-[#0b587b] hover:bg-slate-50 disabled:opacity-50">Fill OT and unpaid leave</button>
         <button type="button" disabled={Boolean(busy) || locked} onClick={() => void save(false)} className="rounded-xl bg-[#0b587b] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0a4c6a] disabled:opacity-50">{busy === 'save' ? 'Saving…' : 'Save draft'}</button>
         <button type="button" disabled={Boolean(busy) || locked || blocked || comparison} onClick={() => { if (window.confirm(`Lock ${MONTH_NAMES[month - 1]} ${year}? A locked month cannot be changed and feeds the next month's PCB.`)) void save(true); }} className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-5 py-2.5 text-sm font-bold text-white hover:bg-slate-900 disabled:opacity-50"><Lock className="h-4 w-4" />{busy === 'lock' ? 'Locking…' : 'Lock month'}</button>
-        <SlipChoice value={slip} onChange={setSlip} label="Summary figures" className="h-9 rounded-xl border border-slate-200 bg-white px-2 text-sm font-semibold" />
+        {(staff || []).some((member) => member.payslip?.status === 'locked' && (member.payslip.result as { recalculated?: unknown } | undefined)?.recalculated) && <SlipChoice value={slip} onChange={setSlip} label="Summary figures" className="h-9 rounded-xl border border-slate-200 bg-white px-2 text-sm font-semibold" />}
         <PrintMenu label="Print / Save" disabled={!show} onPdf={summaryPdf} onPrint={() => void makeSummary().then(printPdfBlob).catch((cause) => onError(cause instanceof Error ? cause.message : 'Unable to print.'))} onCsv={summary} onError={onError} className="h-9 px-3" />
         <button type="button" onClick={() => void openPreview()} disabled={!show} title={show ? 'See the summary on screen' : 'Press Show amounts first'} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-bold text-[#0b587b] hover:bg-slate-50 disabled:opacity-40"><Eye className="h-4 w-4" />Preview summary</button>
         {locked && month > doneMonth && !unlocking && <button type="button" disabled={Boolean(busy)} onClick={() => { setUnlocking(true); setReason(''); }} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 text-sm font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50">Unlock month</button>}
@@ -245,6 +245,7 @@ function PayrollFinance({ onError }: { onError: (message: string) => void }) {
   const [company, setCompany] = useState<'KJ' | 'SK'>('KJ');
   const [valueDate, setValueDate] = useState(`2026-11-26`);
   const [bankSlip, setBankSlip] = useState<SlipNo>('1');   // Maybank: what was paid, unless HR asks for the worked-out-again figures
+  const [again, setAgain] = useState(false);   // only a month with a payslip worked out again needs the payslip 1 / 2 choice
   const [fileSlip, setFileSlip] = useState<SlipNo>('2');   // KWSP, PERKESO / EIS, ePCB: the worked-out-again figures, unless HR asks for what was paid
   const [have, setHave] = useState<Record<string, number> | null>(null);
   const [busy, setBusy] = useState(false), [note, setNote] = useState('');
@@ -254,7 +255,7 @@ function PayrollFinance({ onError }: { onError: (message: string) => void }) {
   // Which company has saved payslips for the month: the files are made from the saved payslips.
   useEffect(() => {
     let live = true; setHave(null); setNote('');
-    officeFetch(`${API}&action=payroll_month&year=${year}&month=${month}`).then((response) => response.json()).then((data) => { if (data.error) throw new Error(data.error); if (live) { const out: Record<string, number> = { KJ: 0, SK: 0 }; for (const member of data.staff as RunStaff[]) if (member.payslip) out[member.company] = (out[member.company] || 0) + 1; setHave(out); } })
+    officeFetch(`${API}&action=payroll_month&year=${year}&month=${month}`).then((response) => response.json()).then((data) => { if (data.error) throw new Error(data.error); if (live) { const out: Record<string, number> = { KJ: 0, SK: 0 }; for (const member of data.staff as RunStaff[]) if (member.payslip) out[member.company] = (out[member.company] || 0) + 1; setHave(out); setAgain((data.staff as RunStaff[]).some((member) => member.payslip?.status === 'locked' && (member.payslip.result as { recalculated?: unknown } | undefined)?.recalculated)); } })
       .catch((cause: Error) => { if (live) { setHave({ KJ: 0, SK: 0 }); onError(cause.message); } });
     return () => { live = false; };
   }, [month]);
@@ -284,8 +285,8 @@ function PayrollFinance({ onError }: { onError: (message: string) => void }) {
       <div className="mr-auto"><h3 className="text-lg font-semibold">Finance use</h3><p className="text-sm text-slate-500">The Maybank salary file and the KWSP, PERKESO / EIS and ePCB files of a month, for one company at a time. They are made from the <strong>saved</strong> payslips: save the draft in Pay run first.</p></div>
       <PeriodPicker onChange={(period) => setMonth(Number(period.to.slice(5, 7)))} />
       <select aria-label="Company" value={company} onChange={(event) => setCompany(event.target.value as 'KJ' | 'SK')} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold"><option value="KJ">KJ · Kajang</option><option value="SK">SK · Seri Kembangan</option></select>
-      <SlipChoice value={bankSlip} onChange={setBankSlip} label="Maybank figures" />
-      <SlipChoice value={fileSlip} onChange={setFileSlip} label="KWSP / PERKESO / ePCB figures" />
+      {again && <SlipChoice value={bankSlip} onChange={setBankSlip} label="Maybank figures" />}
+      {again && <SlipChoice value={fileSlip} onChange={setFileSlip} label="KWSP / PERKESO / ePCB figures" />}
       <label className="text-xs font-semibold text-slate-500">Maybank value date<input type="date" value={valueDate} onChange={(event) => setValueDate(event.target.value)} className="mt-1 block h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800" /></label>
     </div>
     {have && !ready && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">No saved payslips for {company} in {MONTH_NAMES[month - 1]} {year} yet. Press Save draft in Pay run, then come back.</p>}
