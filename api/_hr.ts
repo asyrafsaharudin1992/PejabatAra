@@ -546,6 +546,9 @@ async function incentiveSummaryData(db: any, month: string) {
   const careBy = new Map<string, number>(); for (const row of careRows) careBy.set(row.staff_id, (careBy.get(row.staff_id) || 0) + Number(row.amount || 0));
   let extras: Record<string, any> = {};
   try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_extras').maybeSingle(); extras = data?.payload?.months?.[month] || {}; } } catch { /* nothing typed yet */ }
+  // Names HR took out of this month's summary (kept by staff code): they are left out of the sheet, the downloads, the pay run and the bank file.
+  let removedCodes = new Set<string>();
+  try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_removed').maybeSingle(); removedCodes = new Set<string>(Array.isArray(data?.payload?.months?.[month]) ? data.payload.months[month] : []); } } catch { /* none removed */ }
   let commissionSettings: any = {};
   try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'sales_commission_settings').maybeSingle(); commissionSettings = data?.payload || {}; } } catch { /* defaults */ }
   const commissionRate = Number(commissionSettings.rate) > 0 ? Number(commissionSettings.rate) : 3;
@@ -558,9 +561,6 @@ async function incentiveSummaryData(db: any, month: string) {
   const people = (peopleRead.data || []).filter((p: any) => (p.status === 'Active' || (p.resign_date && p.resign_date >= first)) && (!p.resign_date || p.resign_date >= first));
   const removed = people.filter((p: any) => removedCodes.has(p.employee_code)).map((p: any) => ({ code: p.employee_code, name: p.full_name, company: p.company }));
   const rows = people.filter((p: any) => !removedCodes.has(p.employee_code)).map((p: any) => {
-  // Names HR took out of this month's summary (kept by staff code): they are left out of the sheet, the downloads, the pay run and the bank file.
-  let removedCodes = new Set<string>();
-  try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_removed').maybeSingle(); removedCodes = new Set<string>(Array.isArray(data?.payload?.months?.[month]) ? data.payload.months[month] : []); } } catch { /* none removed */ }
     const entries = (claimBy.get(p.assessment_staff_id) || []).filter((entry: any) => entry?.review === 'approved');
     const sum = (list: any[]) => r2(list.reduce((total, entry) => total + Number(entry.rm || 0), 0));
     const doctor = entries.filter((entry: any) => entry.form === 'doctor'), staffEntries = entries.filter((entry: any) => entry.form !== 'doctor');
@@ -1159,17 +1159,6 @@ export async function hrHandler(req: any, res: any) {
       if (error) throw error;
       return res.status(200).json({ success: true });
     }
-    // Sales commission settings: the rate (%) and each doctor's minimum sales, kept by staff code (they apply to every month).
-    if (req.method === 'POST' && action === 'sales_commission_settings_save') {
-      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
-      const rate = Math.round(Number(body.rate) * 100) / 100;
-      if (!Number.isFinite(rate) || rate <= 0 || rate > 100) throw fail(400, 'The commission rate must be above 0 and at most 100 (%).');
-      const minimums: Record<string, number> = {};
-      for (const [code, value] of Object.entries(body.minimums && typeof body.minimums === 'object' ? body.minimums : {}).slice(0, 200) as [string, any][]) {
-        if (!/^[A-Za-z0-9-]{3,20}$/.test(code)) continue;
-        const amount = Math.round(Number(value) * 100) / 100;
-        if (!Number.isFinite(amount) || amount < 0 || amount > 100000000) throw fail(400, 'Each minimum must be a number from 0 upward.');
-        minimums[code] = amount;
     // Names taken out of one month's Incentive summary (a list of staff codes for the month; an empty list puts everyone back). Written to the HR history.
     if (req.method === 'POST' && action === 'incentive_summary_remove_save') {
       if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
@@ -1186,6 +1175,17 @@ export async function hrHandler(req: any, res: any) {
       await db.from('hr_audit').insert({ employee_id: null, action: 'update', changes: { incentive_summary_removed: [`${month}: ${was.join(', ') || 'none'}`, `${month}: ${codes.join(', ') || 'none'}`] }, changed_by: user.id }).then(() => null, () => null);
       return res.status(200).json({ success: true, removed: codes });
     }
+    // Sales commission settings: the rate (%) and each doctor's minimum sales, kept by staff code (they apply to every month).
+    if (req.method === 'POST' && action === 'sales_commission_settings_save') {
+      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+      const rate = Math.round(Number(body.rate) * 100) / 100;
+      if (!Number.isFinite(rate) || rate <= 0 || rate > 100) throw fail(400, 'The commission rate must be above 0 and at most 100 (%).');
+      const minimums: Record<string, number> = {};
+      for (const [code, value] of Object.entries(body.minimums && typeof body.minimums === 'object' ? body.minimums : {}).slice(0, 200) as [string, any][]) {
+        if (!/^[A-Za-z0-9-]{3,20}$/.test(code)) continue;
+        const amount = Math.round(Number(value) * 100) / 100;
+        if (!Number.isFinite(amount) || amount < 0 || amount > 100000000) throw fail(400, 'Each minimum must be a number from 0 upward.');
+        minimums[code] = amount;
       }
       const branch = await branchId(db, 'AraOffice HR Private', true);
       const { data: existing } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'sales_commission_settings').maybeSingle();
