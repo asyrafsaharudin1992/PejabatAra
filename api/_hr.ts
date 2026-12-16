@@ -1,4 +1,4 @@
-import { joinYearEarned, resignationEarned } from '../src/lib/annualLeaveProration.js';
+import { annualLeaveCounted, joinYearEarned, resignationEarned } from '../src/lib/annualLeaveProration.js';
 import { saveVote, voteForHr } from './_sotm-vote.js';
 import { validateTaxProfile, taxPayrollPatch } from '../src/lib/hrTaxDetails.js';
 import { randomBytes, scryptSync } from 'node:crypto';
@@ -217,7 +217,10 @@ function gcrFor(b: any, track: string, settings: GcrSettings, chosen = 0) {
 async function saveLeaveBalance(db: any, userId: string, now: string, employeeId: string, group: string, year: number, next: { eligible: number; brought_forward: number; credit: number; earn: number; forfeit: number }) {
   const { data: before } = await db.from('hr_leave_balances').select('*').eq('employee_id', employeeId).eq('leave_group', group).eq('year', year).maybeSingle();
   const taken = Number(before?.taken ?? 0), advance = Number(before?.advance ?? 0);
-  const total = group === 'AL' ? next.brought_forward + next.credit + (next.earn > 0 ? next.earn : next.eligible) - next.forfeit : 0;
+  const earned = group === 'AL' && next.earn <= 0
+    ? annualLeaveCounted(next.earn, next.eligible, year, (await db.from('hr_employees').select('join_date').eq('id', employeeId).maybeSingle()).data?.join_date)
+    : next.earn > 0 ? next.earn : next.eligible;
+  const total = group === 'AL' ? next.brought_forward + next.credit + earned - next.forfeit : 0;
   const balance = Math.round(((group === 'AL' ? total : next.eligible + next.brought_forward + next.credit - next.forfeit) - taken + advance) * 100) / 100;
   const { data: saved, error } = await db.from('hr_leave_balances').upsert({ employee_id: employeeId, leave_group: group, year, ...next, total, taken, balance, advance, as_of: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }), source: 'hr', updated_at: now }, { onConflict: 'employee_id,leave_group,year' }).select('total,balance').single();
   if (error) throw error;

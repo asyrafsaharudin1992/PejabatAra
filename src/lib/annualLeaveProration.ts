@@ -16,3 +16,11 @@ export function resignationEarned(eligible: number, year: number, joinDate?: str
   const months = Math.max(0, Math.min(12, (end.getUTCFullYear() - from.getUTCFullYear()) * 12 + end.getUTCMonth() - from.getUTCMonth() - (end.getUTCDate() < from.getUTCDate() ? 1 : 0)));
   return Math.round(eligible * months / 12);
 }
+
+// The annual leave days counted in a balance's total: the amount earned so far, or the whole entitlement once nothing more is being earned
+// (earn 0). In the year someone joins the prorated figure counts instead, which can be a real 0 (fewer than one completed month by 31 December).
+export function annualLeaveCounted(earn: number, eligible: number, year: number, joinDate?: string | null): number {
+  if (earn > 0) return earn;
+  const first = joinYearEarned(eligible, year, joinDate);
+  return first ?? eligible;
+}
