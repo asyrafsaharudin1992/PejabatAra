@@ -23,6 +23,10 @@ export function HRIncentiveSummary({ onError }: { onError: (message: string) => 
   const [rate, setRate] = useState('3');
   const [minimums, setMinimums] = useState<Record<string, string>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [everyone, setEveryone] = useState<{ code: string; name: string; company: string }[]>([]);
+  const [removedCodes, setRemovedCodes] = useState<string[]>([]);
+  const [pickRemoved, setPickRemoved] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [sotmUnmatched, setSotmUnmatched] = useState<string[]>([]);
@@ -31,7 +35,7 @@ export function HRIncentiveSummary({ onError }: { onError: (message: string) => 
     setRows(null); setNotice(''); setDirty(false);
     officeFetch(`/api/status?resource=hr&action=incentive_summary&month=${month}`).then((response) => response.json()).then((result) => {
       if (result.error) throw new Error(result.error);
-      setRows(result.rows); setSotmUnmatched(result.sotmUnmatched || []); setRate(String(result.commissionRate ?? 3)); setMinimums(Object.fromEntries((result.rows as IncentiveSummaryRow[]).filter((row) => row.isDoctor).map((row) => [row.code, String(row.minimum ?? 15000)])));
+      setRows(result.rows); setEveryone(result.everyone || []); setRemovedCodes((result.removed || []).map((item: { code: string }) => item.code)); setPickRemoved((result.removed || []).map((item: { code: string }) => item.code)); setSotmUnmatched(result.sotmUnmatched || []); setRate(String(result.commissionRate ?? 3)); setMinimums(Object.fromEntries((result.rows as IncentiveSummaryRow[]).filter((row) => row.isDoctor).map((row) => [row.code, String(row.minimum ?? 15000)])));
       setTyped(Object.fromEntries((result.rows as IncentiveSummaryRow[]).map((row) => [row.code, { sales: row.salesTotal ? String(row.salesTotal) : '', bonus: row.bonus ? String(row.bonus) : '', outstanding: row.outstanding ? String(row.outstanding) : '', deduction: row.deduction ? String(row.deduction) : '', override: Object.fromEntries((row.override || []).map((key: string) => [key, String((row as any)[key])])) }])));
     }).catch((cause: Error) => { setRows([]); onError(cause.message); });
   };
@@ -54,6 +58,15 @@ export function HRIncentiveSummary({ onError }: { onError: (message: string) => 
       const response = await officeFetch('/api/status?resource=hr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'incentive_summary_save', month, extras: typed }) });
       const result = await response.json(); if (!response.ok || result.error) throw new Error(result.error || 'Unable to save.');
       setDirty(false); setNotice('Saved for this month.');
+    } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to save.'); } finally { setBusy(false); }
+  };
+  const saveRemoved = async () => {
+    if (dirty && !window.confirm('You have typed amounts that are not saved. Saving the names reloads the sheet and they will be lost. Continue?')) return;
+    setBusy(true); setNotice('');
+    try {
+      const response = await officeFetch('/api/status?resource=hr', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'incentive_summary_remove_save', month, codes: pickRemoved }) });
+      const result = await response.json(); if (!response.ok || result.error) throw new Error(result.error || 'Unable to save.');
+      setRemoveOpen(false); setNotice(pickRemoved.length ? `${pickRemoved.length} name(s) removed from ${monthShort(month)}.` : 'Everyone is back in the summary.'); load();
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to save.'); } finally { setBusy(false); }
   };
   const saveSettings = async () => {
@@ -83,12 +96,19 @@ export function HRIncentiveSummary({ onError }: { onError: (message: string) => 
       <div className="mr-auto"><h3 className="text-lg font-semibold">Incentive allowance summary</h3><p className="text-sm text-slate-500">One sheet for each branch, like the monthly form. Amounts come from the approved claims and the approved AraCare claims; type each doctor's sales (Total Sales; the commission is worked out), Bonus, Outstanding payment and Other deduction yourself. Every other amount, including Total and Nett Payment, can be typed over too (it turns yellow and asks you to confirm).</p></div>
       <select aria-label="Month" value={month} onChange={(event) => setMonth(event.target.value)} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold">{months().map((value) => <option key={value} value={value}>{monthShort(value)}</option>)}</select>
       <button type="button" disabled={busy || !dirty} onClick={() => void save()} className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-slate-800 px-4 text-sm font-bold text-white disabled:opacity-40"><Save className="h-4 w-4" />Save typed amounts</button>
+      <button type="button" disabled={busy || !everyone.length} onClick={() => { setPickRemoved(removedCodes); setRemoveOpen(!removeOpen); }} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40">Remove names{removedCodes.length ? ` (${removedCodes.length})` : ''}</button>
       <button type="button" disabled={busy || !doctors.length} onClick={() => setSettingsOpen(!settingsOpen)} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40">Commission settings</button>
       <button type="button" disabled={busy || !rows?.length} onClick={async () => { if (!live.some((row) => row.isDoctor && Number(row.salesTotal) > 0)) { onError(doctors.length ? 'Type the Total Sales of at least one doctor in the Sales Commission column first.' : 'No doctor was found in this summary. Check the Designation in Staff Profiles (it must say Doctor or DR).'); return; } try { downloadBlob([await salesCommissionPdf(live, month)], `Komisyen Jualan Pekerja ${monthShort(month)}.pdf`, 'application/pdf'); } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to make the PDF.'); } }} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40"><Download className="h-4 w-4" />Sales commission PDF</button>
       <button type="button" disabled={busy || !rows?.length} onClick={() => void openPreview()} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40"><Eye className="h-4 w-4" />Preview</button>
       <button type="button" disabled={busy || !rows?.length} onClick={async () => { try { downloadBlob([await incentiveSummaryPdf(live, month)], `${name}.pdf`, 'application/pdf'); } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to make the PDF.'); } }} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40"><Download className="h-4 w-4" />PDF</button>
       <button type="button" disabled={busy || !rows?.length} onClick={() => downloadBlob([incentiveSummaryCsv(live, month)], `${name}.csv`, 'text/csv')} className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40"><Download className="h-4 w-4" />CSV</button>
     </div>
+    {removeOpen && <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+      <p className="font-semibold text-slate-800">Would you like to remove anyone's name from this summary?</p>
+      <p className="mt-1 text-xs text-slate-500">Tick the names to take out of {monthShort(month)}. They are left out of this sheet, the PDF and CSV, the incentive pay run and the bank file for this month only. Untick to put a name back.</p>
+      <div className="mt-3 grid max-h-64 gap-1 overflow-y-auto sm:grid-cols-2">{everyone.map((person) => <label key={person.code} className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" checked={pickRemoved.includes(person.code)} onChange={(event) => setPickRemoved(event.target.checked ? [...pickRemoved, person.code] : pickRemoved.filter((code) => code !== person.code))} /><span>{person.name} <span className="text-slate-400">· {person.code} · {person.company}</span></span></label>)}</div>
+      <div className="mt-3 flex gap-2"><button type="button" disabled={busy} onClick={() => void saveRemoved()} className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-800 px-4 text-sm font-bold text-white disabled:opacity-40"><Save className="h-4 w-4" />Save names</button><button type="button" onClick={() => setRemoveOpen(false)} className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-600">Cancel</button></div>
+    </div>}
     {settingsOpen && <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
       <p className="font-semibold text-slate-800">Sales commission settings <span className="font-normal text-slate-500">· apply to every month. Commission = rate × the sales typed, and 0 when the sales are below the doctor's minimum.</span></p>
       <div className="mt-3 flex flex-wrap items-end gap-4">

@@ -556,7 +556,11 @@ async function incentiveSummaryData(db: any, month: string) {
   const CA = new Set(INCENTIVE_CODES.filter((item) => item.group === INCENTIVE_GROUPS[0] || item.group === INCENTIVE_GROUPS[1]).map((item) => item.code));
   const SPECIAL = new Set(['D', 'E', 'F', 'G', 'H', 'I']);
   const people = (peopleRead.data || []).filter((p: any) => (p.status === 'Active' || (p.resign_date && p.resign_date >= first)) && (!p.resign_date || p.resign_date >= first));
-  const rows = people.map((p: any) => {
+  const removed = people.filter((p: any) => removedCodes.has(p.employee_code)).map((p: any) => ({ code: p.employee_code, name: p.full_name, company: p.company }));
+  const rows = people.filter((p: any) => !removedCodes.has(p.employee_code)).map((p: any) => {
+  // Names HR took out of this month's summary (kept by staff code): they are left out of the sheet, the downloads, the pay run and the bank file.
+  let removedCodes = new Set<string>();
+  try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_removed').maybeSingle(); removedCodes = new Set<string>(Array.isArray(data?.payload?.months?.[month]) ? data.payload.months[month] : []); } } catch { /* none removed */ }
     const entries = (claimBy.get(p.assessment_staff_id) || []).filter((entry: any) => entry?.review === 'approved');
     const sum = (list: any[]) => r2(list.reduce((total, entry) => total + Number(entry.rm || 0), 0));
     const doctor = entries.filter((entry: any) => entry.form === 'doctor'), staffEntries = entries.filter((entry: any) => entry.form !== 'doctor');
@@ -585,7 +589,7 @@ async function incentiveSummaryData(db: any, month: string) {
     const total = pick('total', sumOf(salesCommission, fixed));
     return { ...row, ...fixed, salesCommission, total, nett: pick('nett', r2(total - row.deduction)), calc, override: Object.keys(over).filter((key) => over[key] !== undefined && over[key] !== null) };
   });
-  return { month, rows, commissionRate, sotmUnmatched: sotm.unmatched };
+  return { month, rows, removed, everyone: people.map((p: any) => ({ code: p.employee_code, name: p.full_name, company: p.company })), commissionRate, sotmUnmatched: sotm.unmatched };
 }
 
 // Incentive of a claim month already paid on a locked payslip (a leaver's final pay), by staff member. `except` leaves one payslip month out.
@@ -1166,6 +1170,22 @@ export async function hrHandler(req: any, res: any) {
         const amount = Math.round(Number(value) * 100) / 100;
         if (!Number.isFinite(amount) || amount < 0 || amount > 100000000) throw fail(400, 'Each minimum must be a number from 0 upward.');
         minimums[code] = amount;
+    // Names taken out of one month's Incentive summary (a list of staff codes for the month; an empty list puts everyone back). Written to the HR history.
+    if (req.method === 'POST' && action === 'incentive_summary_remove_save') {
+      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+      const month = text(body.month, 7);
+      if (!/^\d{4}-\d{2}$/.test(month)) throw fail(400, 'Choose a month.');
+      const codes = [...new Set((Array.isArray(body.codes) ? body.codes : []).map((code: unknown) => text(code, 20)).filter((code: string) => /^[A-Za-z0-9-]{3,20}$/.test(code)))].slice(0, 200) as string[];
+      const branch = await branchId(db, 'AraOffice HR Private', true);
+      const { data: existing } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_removed').maybeSingle();
+      const was: string[] = Array.isArray(existing?.payload?.months?.[month]) ? existing.payload.months[month] : [];
+      const months = { ...(existing?.payload?.months || {}), [month]: codes };
+      const row: any = { branch_id: branch, state_key: 'incentive_summary_removed', payload: { months }, updated_at: now, updated_by: user.id };
+      const { error } = existing ? await db.from('portal_state').update(row).eq('branch_id', branch).eq('state_key', 'incentive_summary_removed') : await db.from('portal_state').insert(row);
+      if (error) throw error;
+      await db.from('hr_audit').insert({ employee_id: null, action: 'update', changes: { incentive_summary_removed: [`${month}: ${was.join(', ') || 'none'}`, `${month}: ${codes.join(', ') || 'none'}`] }, changed_by: user.id }).then(() => null, () => null);
+      return res.status(200).json({ success: true, removed: codes });
+    }
       }
       const branch = await branchId(db, 'AraOffice HR Private', true);
       const { data: existing } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'sales_commission_settings').maybeSingle();
