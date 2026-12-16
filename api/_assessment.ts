@@ -233,7 +233,7 @@ export const LEAVE_TYPES: Record<string, { name: string; group: string; half: bo
   AL: { name: 'Annual Leave', group: 'AL', half: true }, EL: { name: 'Emergency Leave', group: 'AL', half: false },
   ML: { name: 'Medical Leave', group: 'ML', half: true }, HOSP: { name: 'Hospitalization Leave', group: 'HOSP', half: false },
   MARRG: { name: 'Marriage Leave', group: 'MARRG', half: false }, HAJUMR: { name: 'Haji / Umrah Leave', group: 'HAJUMR', half: false },
-  UL: { name: 'Unpaid Leave', group: 'UL', half: true },
+  UL: { name: 'Unpaid Leave', group: 'UL', half: true }, ULEL: { name: 'Unpaid Leave (Emergency)', group: 'UL', half: false },
 };
 // As in Infotech: leave must be applied for at least 1 day before the leave date, except medical, hospitalization and emergency leave
 // (which can be applied for after the day). Annual leave can be taken up to the full year's entitlement, which is prorated by completed months from the join date in the year someone joins.

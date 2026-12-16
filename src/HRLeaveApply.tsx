@@ -9,7 +9,7 @@ import { ATTACHMENT_REQUIRED_FOR, AttachmentPicker, Attached } from './LeaveAtta
 // without saving anything.
 type Staff = { id: string; company: string; code: string; name: string; status: string };
 type Result = { id: string; name: string; code: string; ok: boolean; days?: number; balanceAfter?: number | null; error?: string };
-const TYPES: [string, string, boolean][] = [['AL', 'Annual Leave', true], ['EL', 'Emergency Leave', false], ['ML', 'Medical Leave', true], ['HOSP', 'Hospitalization Leave', false], ['MARRG', 'Marriage Leave', false], ['HAJUMR', 'Haji / Umrah Leave', false], ['UL', 'Unpaid Leave', true]];
+const TYPES: [string, string, boolean][] = [['AL', 'Annual Leave', true], ['EL', 'Emergency Leave', false], ['ML', 'Medical Leave', true], ['HOSP', 'Hospitalization Leave', false], ['MARRG', 'Marriage Leave', false], ['HAJUMR', 'Haji / Umrah Leave', false], ['UL', 'Unpaid Leave', true], ['ULEL', 'Unpaid Leave (Emergency)', false]];
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' });
 async function call(query: string, body?: unknown) {
   const response = await officeFetch(`/api/status?resource=hr&${query}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
