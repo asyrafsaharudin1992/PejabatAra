@@ -568,9 +568,19 @@ async function incentiveSummaryData(db: any, month: string) {
       doctor: sum(doctor), ca: sum(staffEntries.filter((entry: any) => CA.has(entry.code))), other: sum(staffEntries.filter((entry: any) => !CA.has(entry.code) && !SPECIAL.has(entry.code) && !['A', 'B', 'C'].includes(entry.code))),
       deduction: money(typed.deduction),
     };
-    const salesCommission = row.salesTotal > 0 ? (row.salesTotal >= row.minimum ? r2(row.salesTotal * commissionRate / 100) : 0) : row.claimCommission;
-    const total = r2(salesCommission + row.bonus + row.sotm + row.special + row.trainer + row.night + row.care + row.outstanding + row.doctor + row.ca + row.other);
-    return { ...row, salesCommission, total, nett: r2(total - row.deduction) };
+    // HR can type over any amount of the sheet (including Total and Nett); a typed amount replaces the calculated one for that month.
+    // `calc` keeps the calculated amounts so the screen can show them and go back to them.
+    const over = (typed.override && typeof typed.override === 'object' ? typed.override : {}) as Record<string, unknown>;
+    const pick = (key: string, calculated: number) => (over[key] !== undefined && over[key] !== null && Number.isFinite(Number(over[key])) ? r2(Number(over[key])) : calculated);
+    const calcCommission = row.salesTotal > 0 ? (row.salesTotal >= row.minimum ? r2(row.salesTotal * commissionRate / 100) : 0) : row.claimCommission;
+    const sumOf = (commission: number, parts: { sotm: number; special: number; trainer: number; night: number; care: number; doctor: number; ca: number; other: number }) => r2(commission + row.bonus + parts.sotm + parts.special + parts.trainer + parts.night + parts.care + row.outstanding + parts.doctor + parts.ca + parts.other);
+    const calcParts = { sotm: row.sotm, special: row.special, trainer: row.trainer, night: row.night, care: row.care, doctor: row.doctor, ca: row.ca, other: row.other };
+    const calcTotal = sumOf(calcCommission, calcParts);
+    const calc = { ...calcParts, salesCommission: calcCommission, total: calcTotal, nett: r2(calcTotal - row.deduction) };
+    const fixed = { sotm: pick('sotm', row.sotm), special: pick('special', row.special), trainer: pick('trainer', row.trainer), night: pick('night', row.night), care: pick('care', row.care), doctor: pick('doctor', row.doctor), ca: pick('ca', row.ca), other: pick('other', row.other) };
+    const salesCommission = pick('salesCommission', calcCommission);
+    const total = pick('total', sumOf(salesCommission, fixed));
+    return { ...row, ...fixed, salesCommission, total, nett: pick('nett', r2(total - row.deduction)), calc, override: Object.keys(over).filter((key) => over[key] !== undefined && over[key] !== null) };
   });
   return { month, rows, commissionRate, sotmUnmatched: sotm.unmatched };
 }
@@ -1124,12 +1134,15 @@ export async function hrHandler(req: any, res: any) {
       if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
       const month = text(body.month, 7);
       if (!/^\d{4}-\d{2}$/.test(month)) throw fail(400, 'Choose a month.');
-      const clean: Record<string, { bonus: number; outstanding: number; deduction: number; sales: number }> = {};
+      const clean: Record<string, { bonus: number; outstanding: number; deduction: number; sales: number; override?: Record<string, number> }> = {};
+      const OVERRIDE_KEYS = ['salesCommission', 'sotm', 'special', 'trainer', 'night', 'care', 'doctor', 'ca', 'other', 'total', 'nett'];
       const n = (value: unknown) => { const v = Math.round(Number(value) * 100) / 100; if (value === '' || value === null || value === undefined) return 0; if (!Number.isFinite(v) || v < 0 || v > 1000000) throw fail(400, 'Each amount must be a number from 0 to 1,000,000.'); return v; };
       for (const [code, value] of Object.entries(body.extras && typeof body.extras === 'object' ? body.extras : {}).slice(0, 500) as [string, any][]) {
         if (!/^[A-Za-z0-9-]{3,20}$/.test(code)) continue;
         const next = { bonus: n(value?.bonus), outstanding: n(value?.outstanding), deduction: n(value?.deduction), sales: n(value?.sales) };
-        if (next.bonus || next.outstanding || next.deduction || next.sales) clean[code] = next;
+        const override: Record<string, number> = {};
+        for (const key of OVERRIDE_KEYS) { const raw = value?.override?.[key]; if (raw === undefined || raw === null || raw === '') continue; const v = Math.round(Number(raw) * 100) / 100; if (!Number.isFinite(v) || v < 0 || v > 1000000) throw fail(400, 'Each amount must be a number from 0 to 1,000,000.'); override[key] = v; }
+        if (next.bonus || next.outstanding || next.deduction || next.sales || Object.keys(override).length) clean[code] = Object.keys(override).length ? { ...next, override } : next;
       }
       const branch = await branchId(db, 'AraOffice HR Private', true);
       const { data: existing } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'incentive_summary_extras').maybeSingle();

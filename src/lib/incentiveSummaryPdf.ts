@@ -3,6 +3,7 @@ export type IncentiveSummaryRow = {
   code: string; name: string; company: string; ic: string; joinDate: string;
   salesCommission: number; claimCommission?: number; salesTotal?: number; minimum?: number; isDoctor?: boolean; bonus: number; sotm: number; special: number; trainer: number; night: number; care: number; outstanding: number; doctor: number; ca: number; other: number;
   total: number; deduction: number; nett: number;
+  calc?: Record<string, number>; override?: string[];
 };
 export const AMOUNT_COLUMNS: { key: keyof IncentiveSummaryRow; label: string; w: number }[] = [
   { key: 'salesCommission', label: 'Sales Commision', w: 15 }, { key: 'bonus', label: 'Bonus', w: 12 }, { key: 'sotm', label: 'Staff of The Month (SOTM)', w: 15 }, { key: 'special', label: 'Special Programme Insentif', w: 15 },
