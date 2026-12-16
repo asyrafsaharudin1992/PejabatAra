@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { NEW_CODE } from '../src/lib/shiftCodes.js';
 import { branchId } from './_office-db.js';
 import { isMissedClock, missedStillOpen, needsOtHours } from '../src/lib/attendanceRequests.js';
-import { classifyDay, cleanPolicy, restOffMinutes, DEFAULT_OT_POLICY, netMinutes, otParts, otSummary, parseVersions, paySummary, pickPolicy, wholeHours, type DayKind, type OtPart, type OtPolicy, type OtPolicyVersion } from './_ot-rules.js';
+import { classifyDay, cleanPolicy, restOffMinutes, restPolicyFrom, REST_BY_CLOCKS_FROM, DEFAULT_OT_POLICY, netMinutes, otParts, otSummary, parseVersions, paySummary, pickPolicy, wholeHours, type DayKind, type OtPart, type OtPolicy, type OtPolicyVersion } from './_ot-rules.js';
 
 // Attendance. Staff clock in and out on their own phone (Individual Sign In); HR sets where clocking is allowed and sees
 // the day and the month. Rules follow Infotech and HR's answers:
@@ -300,7 +300,7 @@ export async function ensurePublicHolidayOt(db: any, from: string, to: string, d
       if (hasNoOt(person) || (person.clock_required || 'full') === 'none' || done.has(person.id)) continue;
       const day = (days.get(person.id) || []).find((item) => item.date === date);
       if (!day || !day.holiday || !day.inAt || !day.outAt || day.status === 'leave' || day.status === 'leave-pending') continue;
-      const policy = rules.policyFor(day.date), gross = wholeHours(day.worked, policy), parts = otParts('ph', gross, policy);
+      const policy = restPolicyFrom(rules.policyFor(day.date), day, 'ph', day.date), gross = wholeHours(day.worked, policy), parts = otParts('ph', gross, policy);
       if (!parts.length) continue;
       rows.push({ employee_id: person.id, work_date: day.date, captured_minutes: gross, status: 'approved', approved_minutes: netMinutes('ph', gross, policy), multiplier: parts[0].multiplier, parts, note: text(`Public holiday worked, added by the system. ${otSummary('ph', gross, policy)}.`, 300), decided_by: 'System (public holiday)', decided_at: new Date().toISOString() });
     }
@@ -339,7 +339,13 @@ async function dayKindFor(db: any, person: any, date: string): Promise<DayKind> 
 // What HR approves: the hours worked (rest taken off on a day off or public holiday), and the pay as hours at a rate.
 async function otDecision(db: any, person: any, date: string, grossMinutes: number, policy: OtPolicy) {
   const kind = await dayKindFor(db, person, date);
-  return { kind, net: netMinutes(kind, grossMinutes, policy), parts: otParts(kind, grossMinutes, policy) };
+  // The rest comes from the clocks of that day (not for an HR override, which has no rest, nor for a date before the rule).
+  let used = policy;
+  if (policy.restMinutes > 0 && date >= REST_BY_CLOCKS_FROM) {
+    const map = await buildDays(db, [person], date, date, await loadRules(db));
+    used = restPolicyFrom(policy, (map.get(person.id) || []).find((item) => item.date === date), kind, date);
+  }
+  return { kind, net: netMinutes(kind, grossMinutes, used), parts: otParts(kind, grossMinutes, used) };
 }
 // What the clocks and the roster say about a day: the extra time (whole hours) the system counted, and whether there are clock in and out to judge by.
 // An OT request cannot be for more than this when both clocks are there (a wrong entry like 19 h is stopped); with a clock missing the request is judged by HR.
@@ -390,6 +396,7 @@ async function otDetails(db: any, lines: OtLine[]) {
     const policy = rules.policyFor(line.work_date);
     const day = (days.get(person.id) || []).find((item) => item.date === line.work_date);
     const kind = kindOf(person, line.work_date);
+    const restPolicy = restPolicyFrom(policy, day, kind, line.work_date);
     let pay = '', otMinutes: number | undefined;
     // A request with times and no OT hours (rest day work, an older request): the hours come from what HR approved, or from the clocks.
     const saved0 = decided.get(`${person.id}|${line.work_date}`);
@@ -399,15 +406,15 @@ async function otDetails(db: any, lines: OtLine[]) {
       const saved = decided.get(`${person.id}|${line.work_date}`);
       if (saved && saved.status === 'approved') {
         const net = Number(saved.approved_minutes || 0), gross = Number(saved.captured_minutes || 0);
-        pay = paySummary(kind, net, Array.isArray(saved.parts) && saved.parts.length ? saved.parts : [{ minutes: net, multiplier: Number(saved.multiplier) }], net < gross && gross - net === restOffMinutes(gross, policy) ? gross - net : 0, policy);
-      } else pay = otSummary(kind, line.asked, policy);
+        pay = paySummary(kind, net, Array.isArray(saved.parts) && saved.parts.length ? saved.parts : [{ minutes: net, multiplier: Number(saved.multiplier) }], net < gross && gross - net === restOffMinutes(gross, restPolicy) ? gross - net : 0, policy);
+      } else pay = otSummary(kind, line.asked, restPolicy);
     } else if (line.hrSet) {
       pay = otSummary(kind, line.asked, { ...policy, restMinutes: 0 });
     } else {
       const hasClocks = Boolean(day?.inAt && day?.outAt), shown = day ? (kind === 'ph' ? Math.max(day.otCounted, wholeHours(day.worked, policy)) : day.otCounted) : 0;
       const capped = hasClocks && wholeHours(line.asked, policy) > shown;
       const counted = capped ? shown : line.asked;
-      pay = capped ? (counted < policy.minMinutes ? `Asked ${hoursMinutesText(line.asked)}, but the clocks and roster show less than ${hoursMinutesText(policy.minMinutes)} of extra time: no OT can be confirmed` : `Asked ${hoursMinutesText(line.asked)}, but the clocks and roster show ${hoursMinutesText(shown)}. ${otSummary(kind, counted, policy)}`) : otSummary(kind, counted, policy);
+      pay = capped ? (counted < policy.minMinutes ? `Asked ${hoursMinutesText(line.asked)}, but the clocks and roster show less than ${hoursMinutesText(policy.minMinutes)} of extra time: no OT can be confirmed` : `Asked ${hoursMinutesText(line.asked)}, but the clocks and roster show ${hoursMinutesText(shown)}. ${otSummary(kind, counted, restPolicy)}`) : otSummary(kind, counted, restPolicy);
     }
     // A day with more than one stretch of work shows each of them, so "first in, last out" is not read as one long stay.
     const stretches = pairs.get(person.id)?.get(line.work_date) || [], cell = (ms: number | undefined) => ms === undefined ? '—' : `${hhmm(ms)}${pairCell(ms, line.work_date).next ? ' (+1)' : ''}`;

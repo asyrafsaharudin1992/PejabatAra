@@ -24,6 +24,7 @@ export type OtPolicy = {
   phHours: number;         // a public holiday: up to this many hours is one fixed amount ...
   phRate: number;          // ... paid as these hours at this rate (8 h at 2.0 = 2 x ORP)
   phExtraRate: number;     // every hour beyond that
+  restFixed?: number;      // set for one day only, from its clocks: the rest minutes to take off (instead of working them out from the hours)
 };
 export const DEFAULT_OT_POLICY: OtPolicy = { minMinutes: 60, roundMinutes: 60, restMinutes: 60, restAfterMinutes: 5 * HOUR, normalRate: 1.5, offRate: 1.5, restHalfHours: 4, restHalfRate: 1, restFullHours: 8, restFullRate: 1, restExtraRate: 2, phHours: 8, phRate: 2, phExtraRate: 3 };
 
@@ -79,6 +80,7 @@ export function classifyDay(date: string, isWorking: (date: string) => boolean, 
 export const REST_EVERY_MINUTES = 12 * 60;
 export function restOffMinutes(grossMinutes: number, policy: OtPolicy = DEFAULT_OT_POLICY) {
   const gross = wholeHours(grossMinutes, policy);
+  if (policy.restFixed !== undefined) return Math.min(Math.max(0, policy.restFixed), gross);
   if (gross <= policy.restAfterMinutes) return 0;
   return policy.restMinutes * (1 + Math.floor((gross - policy.restAfterMinutes - 1) / REST_EVERY_MINUTES));
 }
@@ -157,4 +159,35 @@ export function pickPolicy(versions: OtPolicyVersion[], date: string): OtPolicy 
   let chosen = versions[0].policy;
   for (const version of versions) if (version.from <= date) chosen = version.policy;
   return chosen;
+}
+
+// Rest by the clocks (work dates from REST_BY_CLOCKS_FROM): one rest hour for a night shift (the extra time runs from 21:30 or earlier to 08:30 or later) and one for the 2 to 3 pm break
+// (the extra time covers all of it). Only the extra time counts, so a shift worked into the evening, whose break is inside the shift, loses nothing for it.
+export const REST_BY_CLOCKS_FROM = '2026-11-20';
+const HOUR_MS = 3600000;
+export function restFromSpans(spans: [number, number][], date: string, restMinutes: number) {
+  const overlap = (a: number, b: number, c: number, d: number) => Math.max(0, Math.min(b, d) - Math.max(a, c));
+  const day0 = Date.parse(`${date}T00:00:00+08:00`);
+  let rests = 0;
+  for (let k = -1; k <= 2; k++) {
+    const base = day0 + k * 24 * HOUR_MS;
+    for (const [from, to] of spans) {
+      if (overlap(from, to, base + 14 * HOUR_MS, base + 15 * HOUR_MS) >= HOUR_MS) rests++;
+      if (from <= base + 21.5 * HOUR_MS && to >= base + 32.5 * HOUR_MS) rests++; // a whole night shift: in by 21:30, still working at 08:30
+    }
+  }
+  return rests * restMinutes;
+}
+// The policy for one day with its rest taken from the clocks. With no clocks, an earlier date or no rest set, the policy is returned as it is (the rule by hours).
+export function restPolicyFrom(policy: OtPolicy, day: { inAt: string | null; outAt: string | null; start: string; end: string } | undefined | null, kind: DayKind, date: string): OtPolicy {
+  if (date < REST_BY_CLOCKS_FROM || policy.restMinutes <= 0 || !day?.inAt || !day?.outAt) return policy;
+  const inAt = Date.parse(day.inAt), outAt = Date.parse(day.outAt);
+  if (!(outAt > inAt)) return policy;
+  const spans: [number, number][] = [];
+  if (kind === 'normal' && day.start && day.end) {
+    const start = Date.parse(day.start); let end = Date.parse(day.end); if (end <= start) end += 24 * HOUR_MS;
+    if (inAt < start) spans.push([inAt, start]);
+    if (outAt > end) spans.push([end, outAt]);
+  } else spans.push([inAt, outAt]);
+  return { ...policy, restFixed: restFromSpans(spans, date, policy.restMinutes) };
 }
