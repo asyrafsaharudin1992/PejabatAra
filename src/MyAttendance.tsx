@@ -2,6 +2,7 @@ import { amPm, isMissedClock, likelyPm, MISSED_REASONS, missedClockDates, missed
 import { useEffect, useRef, useState } from 'react';
 import { OtPolicy } from './OtPolicy';
 import { newCode } from './lib/shiftCodes';
+import { otLabel } from './lib/otLabel';
 import { ChevronLeft, ChevronRight, Clock3, LogIn, LogOut, MapPin } from 'lucide-react';
 import { assessmentFetch } from './AssessmentRoom';
 import { ClockLocationError, requestClockLocation } from './lib/clockLocation';
@@ -11,10 +12,10 @@ import { ClockLocationError, requestClockLocation } from './lib/clockLocation';
 // sees the requests waiting for them here.
 type Day = { date: string; code: string; startTime: string; endTime: string; inTime: string; outTime: string; outNextDay?: boolean; status: string; late: number; lateCounted: number; worked: number; otCounted: number; otStatus: string; otApproved?: number; holiday?: boolean; otNote?: string; leave: string };
 type State = { today: string; name: string; mode: 'places' | 'anywhere'; places: { name: string }[]; nextKind: 'in' | 'out'; recent: { kind: 'in' | 'out'; at: string }[]; openSince?: string; creditBasisIn?: State['creditBasis']; creditMinutes?: number; creditBasis?: { kind: 'late' | 'early'; date: string; at: string } | null; shift: Day; yesterday: Day; required: 'full' | 'in_only' | 'none' };
-type Req = { clockPairs?: string[]; id: string; name: string; date: string; inTime: string; outTime: string; otMinutes: number; otText: string; reason: string; remarks: string; otPreview?: string; status: 'draft' | 'pending' | 'supervisor_approved' | 'approved' | 'rejected' | 'cancelled'; note: string; supervisorNote: string; stage?: 'supervisor' | 'hr'; source?: string; shiftCode?: string; shiftStart?: string; shiftEnd?: string };
+type Req = { clockPairs?: string[]; id: string; name: string; date: string; inTime: string; outTime: string; otMinutes: number; otClocked?: number; otText: string; reason: string; remarks: string; otPreview?: string; status: 'draft' | 'pending' | 'supervisor_approved' | 'approved' | 'rejected' | 'cancelled'; note: string; supervisorNote: string; stage?: 'supervisor' | 'hr'; source?: string; shiftCode?: string; shiftStart?: string; shiftEnd?: string };
 const REQ_LABEL: Record<string, string> = { draft: 'Draft', pending: 'Waiting for supervisor', supervisor_approved: 'Waiting for HR', approved: 'Approved', rejected: 'Rejected', cancelled: 'Cancelled' };
 
-const reqDetail = (request: Req) => [request.inTime && `in ${request.inTime}`, request.outTime && `out ${request.outTime}`, request.otMinutes > 0 && `OT ${Math.floor(request.otMinutes / 60)} h ${request.otMinutes % 60} m`].filter(Boolean).join(' · ');
+const reqDetail = (request: Req) => [request.inTime && `in ${request.inTime}`, request.outTime && `out ${request.outTime}`, request.otMinutes > 0 && otLabel(request.otMinutes, request.otClocked)].filter(Boolean).join(' · ');
 
 const DEVICE_KEY = 'ara_clock_device';
 // Anonymous browser identifier recorded with each clock for audit only; changing browsers is allowed.

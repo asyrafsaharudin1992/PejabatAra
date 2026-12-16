@@ -359,7 +359,7 @@ type OtLine = { key: string; employee_id: string; work_date: string; asked: numb
 // Hours (as minutes) at each of the four rates, from the parts of a day's OT.
 const ratesOf = (parts: OtPart[]) => { const out: Record<string, number> = { '1': 0, '1.5': 0, '2': 0, '3': 0 }; for (const part of parts) { const key = String(Number(part.multiplier)); if (key in out) out[key] += Number(part.minutes || 0); } return out; };
 async function otDetails(db: any, lines: OtLine[]) {
-  const result = new Map<string, { clockPairs?: string[]; clockIn?: string; clockOut?: string; shiftCode?: string; shiftStart?: string; shiftEnd?: string; otMinutes?: number; kind?: DayKind; late?: number; early?: number; original?: Record<string, number>; requested?: Record<string, number>; pay: string }>();
+  const result = new Map<string, { clockPairs?: string[]; clockIn?: string; clockOut?: string; shiftCode?: string; shiftStart?: string; shiftEnd?: string; otMinutes?: number; kind?: DayKind; clocked?: number; late?: number; early?: number; original?: Record<string, number>; requested?: Record<string, number>; pay: string }>();
   if (!lines.length) return result;
   const ids = [...new Set(lines.map((line) => line.employee_id))];
   const { data: people } = await db.from('hr_employees').select(PERSON).in('id', ids);
@@ -407,7 +407,7 @@ async function otDetails(db: any, lines: OtLine[]) {
     // A day with more than one stretch of work shows each of them, so "first in, last out" is not read as one long stay.
     const stretches = pairs.get(person.id)?.get(line.work_date) || [], cell = (ms: number | undefined) => ms === undefined ? '—' : `${hhmm(ms)}${pairCell(ms, line.work_date).next ? ' (+1)' : ''}`;
     const clockPairs = stretches.length > 1 ? stretches.map((stretch) => `in ${cell(stretch.in)} → out ${cell(stretch.out)}`) : undefined;
-    result.set(line.key, { ...(clockPairs ? { clockPairs } : {}), ...(day && day.inAt ? { clockIn: hhmm(Date.parse(day.inAt)), clockOut: day.outAt ? hhmm(Date.parse(day.outAt)) : '' } : {}), ...(day ? { shiftCode: day.code || '', shiftStart: day.start ? hhmm(Date.parse(day.start)) : '', shiftEnd: day.end ? hhmm(Date.parse(day.end)) : '' } : {}), ...(otMinutes !== undefined ? { otMinutes } : {}), kind, ...(day ? { late: day.late, early: day.early, original: ratesOf(otParts(kind, kind === 'ph' ? Math.max(day.otCounted, wholeHours(day.worked, policy)) : day.otCounted, policy)) } : {}), requested: ratesOf(otParts(kind, line.asked, policy)), pay });
+    result.set(line.key, { ...(clockPairs ? { clockPairs } : {}), ...(day && day.inAt ? { clockIn: hhmm(Date.parse(day.inAt)), clockOut: day.outAt ? hhmm(Date.parse(day.outAt)) : '' } : {}), ...(day ? { shiftCode: day.code || '', shiftStart: day.start ? hhmm(Date.parse(day.start)) : '', shiftEnd: day.end ? hhmm(Date.parse(day.end)) : '' } : {}), ...(otMinutes !== undefined ? { otMinutes } : {}), kind, ...(day ? { clocked: day.ot, late: day.late, early: day.early, original: ratesOf(otParts(kind, kind === 'ph' ? Math.max(day.otCounted, wholeHours(day.worked, policy)) : day.otCounted, policy)) } : {}), requested: ratesOf(otParts(kind, line.asked, policy)), pay });
   }
   return result;
 }
@@ -415,7 +415,7 @@ async function otDetails(db: any, lines: OtLine[]) {
 async function withOtPreview(db: any, rows: any[], requests: any[]) {
   const otRequests = requests.filter((row: any) => !isMissedClock(row.reason) && (Number(row.ot_minutes) > 0 || /^(overtime|worked on rest day)/i.test(String(row.reason || ''))));
   const details = await otDetails(db, otRequests.map((row: any) => ({ key: row.id, employee_id: row.employee_id, work_date: String(row.work_date), asked: Number(row.ot_minutes), state: ['pending', 'supervisor_approved'].includes(row.status) ? 'open' : row.status === 'approved' ? 'approved' : 'closed' } as OtLine)));
-  return rows.map((row: any) => { const detail = details.get(row.id); return { ...row, otPreview: detail?.pay || '', ...(detail?.clockIn !== undefined ? { clockIn: detail.clockIn, clockOut: detail.clockOut } : {}), ...(detail?.shiftCode !== undefined ? { shiftCode: detail.shiftCode, shiftStart: detail.shiftStart, shiftEnd: detail.shiftEnd } : {}), ...(detail?.otMinutes !== undefined ? { otShown: detail.otMinutes } : {}), ...(detail?.clockPairs ? { clockPairs: detail.clockPairs } : {}) }; });
+  return rows.map((row: any) => { const detail = details.get(row.id); return { ...row, otPreview: detail?.pay || '', ...(detail?.clockIn !== undefined ? { clockIn: detail.clockIn, clockOut: detail.clockOut } : {}), ...(detail?.shiftCode !== undefined ? { shiftCode: detail.shiftCode, shiftStart: detail.shiftStart, shiftEnd: detail.shiftEnd } : {}), ...(detail?.otMinutes !== undefined ? { otShown: detail.otMinutes } : {}), ...(detail?.clocked ? { otClocked: detail.clocked } : {}), ...(detail?.clockPairs ? { clockPairs: detail.clockPairs } : {}) }; });
 }
 // Which of a request's clocks are new. Not added: the same kind of clock within 30 minutes, and a clock in while the person is already clocked in on that
 // day, or just as that day's work ended (OT that carries on from the shift).
@@ -1139,6 +1139,33 @@ export async function attendanceHrAction(req: any, res: any, db: any, action: st
   // HR removes an approved OT or missed-clock decision made by mistake (a wrong application, a wrong approval). It takes back what the approval did: the OT row Payroll reads
   // and the clocks the request added, then the request itself. An OT line brought over from Infotech, or added by HR without a request, is listed as "ot-<id>" and removed the same way.
   // A day in a locked payroll month cannot be changed. The OT the system added for a public holiday is set to rejected instead, so it is not made again on the next look.
+  // HR changes the hours of an OT request that is already approved. Only while that pay month is not locked. The hours are paid in full (no rest hour taken off), as with the HR override.
+  if (req.method === 'POST' && action === 'attendance_request_edit_hours') {
+    const id = text(body.id, 80), hours = Number(body.hours), reason = text(body.reason, 200);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 16) throw fail(400, 'Enter whole hours from 1 to 16.');
+    if (reason.length < 5) throw fail(400, 'Write the reason (at least 5 characters).');
+    const request = await readRequest(db, id);
+    if (request.status !== 'approved') throw fail(409, 'Only an approved OT request can be changed here. Decide a pending one with Edit hours on its own row.');
+    if (isMissedClock(String(request.reason || ''))) throw fail(400, 'This is for OT requests, not missed clocks.');
+    const employeeId = request.employee_id, date = String(request.work_date);
+    if (only && !only.has(employeeId)) throw fail(403, 'This staff member is not in your team.');
+    await assertPayrollOpen(db, employeeId, date);
+    const { data: one } = await db.from('hr_employees').select(PERSON).eq('id', employeeId).maybeSingle();
+    if (!one) throw fail(404, 'Staff member not found.');
+    if (hasNoOt(one)) throw fail(400, 'This staff member has flexible hours or is a doctor, so there is no OT.');
+    const rules = await loadRules(db), policy = { ...rules.policyFor(date), restMinutes: 0 }, gross = hours * 60;
+    const before = Number(request.ot_minutes || 0);
+    const pay = await otDecision(db, one, date, gross, policy);
+    if (!pay.parts.length) throw fail(400, `OT is counted in whole hours, at least ${hoursMinutesText(policy.minMinutes)}.`);
+    const by = userLabel || 'HR', note = text(`HR changed the hours from ${minutesText(before)} to ${hours} h, paid in full. ${reason}`, 300);
+    const { error: requestError } = await db.from('hr_attendance_requests').update({ ot_minutes: gross, ot_multiplier: pay.parts[0].multiplier, decision_note: note, decided_by: by, decided_at: new Date().toISOString() }).eq('id', id).eq('status', 'approved');
+    if (requestError) throw requestError;
+    const day = ((await buildDays(db, [one], date, date, rules)).get(employeeId) || [])[0];
+    const { error: otError } = await db.from('hr_attendance_ot').upsert({ employee_id: employeeId, work_date: date, captured_minutes: Math.max(day?.otCounted || 0, gross), status: 'approved', approved_minutes: pay.net, multiplier: pay.parts[0].multiplier, parts: pay.parts, note: text(`Requested by staff. ${otSummary(pay.kind, gross, policy)}. ${note}`, 300), decided_by: by, decided_at: new Date().toISOString() }, { onConflict: 'employee_id,work_date' });
+    if (otError) throw otError;
+    if (userId) await db.from('hr_audit').insert({ employee_id: employeeId, action: 'update', changes: { attendance_ot_hours: [date, `${minutesText(before)} -> ${hours} h by ${by}: ${reason}`] }, changed_by: userId });
+    return res.status(200).json({ success: true });
+  }
   if (req.method === 'POST' && action === 'attendance_request_delete') {
     const id = text(body.id, 80);
     let employeeId = '', date = '', what = '';
