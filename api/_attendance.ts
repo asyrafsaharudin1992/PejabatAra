@@ -1139,6 +1139,25 @@ export async function attendanceHrAction(req: any, res: any, db: any, action: st
   // HR removes an approved OT or missed-clock decision made by mistake (a wrong application, a wrong approval). It takes back what the approval did: the OT row Payroll reads
   // and the clocks the request added, then the request itself. An OT line brought over from Infotech, or added by HR without a request, is listed as "ot-<id>" and removed the same way.
   // A day in a locked payroll month cannot be changed. The OT the system added for a public holiday is set to rejected instead, so it is not made again on the next look.
+  // Change the hours of an OT request that is still waiting for the supervisor, without approving it. The supervisor then confirms or rejects, and HR decides last.
+  if (req.method === 'POST' && action === 'attendance_request_set_hours') {
+    const id = text(body.id, 80), hours = Number(body.hours), reason = text(body.reason, 200);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 16) throw fail(400, 'Enter whole hours from 1 to 16.');
+    if (reason.length < 5) throw fail(400, 'Write the reason (at least 5 characters).');
+    const request = await readRequest(db, id);
+    if (request.status !== 'pending') throw fail(409, 'The hours can only be changed here while the request is still waiting for the supervisor.');
+    if (isMissedClock(String(request.reason || ''))) throw fail(400, 'This is for OT requests, not missed clocks.');
+    const employeeId = request.employee_id, date = String(request.work_date);
+    if (only && !only.has(employeeId)) throw fail(403, 'This staff member is not in your team.');
+    await assertPayrollOpen(db, employeeId, date);
+    const before = Number(request.ot_minutes || 0), by = userLabel || 'HR';
+    const stamp = `${by} changed the OT hours from ${minutesText(before)} to ${hours} h: ${reason}`;
+    const remarks = text([String(request.remarks || '').trim(), stamp].filter(Boolean).join(' · '), 500);
+    const { error } = await db.from('hr_attendance_requests').update({ ot_minutes: hours * 60, remarks }).eq('id', id).eq('status', 'pending');
+    if (error) throw error;
+    if (userId) await db.from('hr_audit').insert({ employee_id: employeeId, action: 'update', changes: { attendance_ot_hours_asked: [date, `${minutesText(before)} -> ${hours} h by ${by}: ${reason} (still waiting for the supervisor)`] }, changed_by: userId });
+    return res.status(200).json({ success: true });
+  }
   // HR changes the hours of an OT request that is already approved. Only while that pay month is not locked. The hours are paid in full (no rest hour taken off), as with the HR override.
   if (req.method === 'POST' && action === 'attendance_request_edit_hours') {
     const id = text(body.id, 80), hours = Number(body.hours), reason = text(body.reason, 200);
