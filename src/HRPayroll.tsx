@@ -67,7 +67,9 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
   const [allStaff, setStaff] = useState<RunStaff[] | null>(null);
   // HR picks the branch to run: KJ, SK or both. The table, totals, summary report, OT fill, Save draft and Lock month all follow the choice.
   const [branch, setBranch] = useState<'both' | 'KJ' | 'SK'>('both');
-  const staff = useMemo(() => allStaff && (branch === 'both' ? allStaff : allStaff.filter((member) => member.company === branch)), [allStaff, branch]);
+  // Filter: all staff, or leave off those who have resigned and whose final payslip is already locked (paid). Their payslip and files are untouched either way.
+  const [paidShown, setPaidShown] = useState(false);
+  const staff = useMemo(() => allStaff && allStaff.filter((member) => (branch === 'both' || member.company === branch) && (paidShown || !(member.resignDate && member.payslip?.status === 'locked'))), [allStaff, branch, paidShown]);
   const [asOf, setAsOf] = useState('');
   const [comparison, setComparison] = useState(false);
   const [inputs, setInputs] = useState<Record<string, PayInputs>>({});
@@ -169,6 +171,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
       <div><h3 className="font-semibold">Monthly pay run</h3><p className="mt-0.5 text-xs text-slate-500">Pay period {dmy(period.from)} to {dmy(period.to)} (OT and unpaid leave are counted for these days). Year-to-date totals in from Infotech up to {asOf || 'October 2026'}; each month needs the one before it locked.</p></div>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label="Branch" value={branch} onChange={(event) => setBranch(event.target.value as 'both' | 'KJ' | 'SK')} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold"><option value="both">Both · KJ and SK</option><option value="KJ">KJ · Kajang</option><option value="SK">SK · Seri Kembangan</option></select>
+        <select aria-label="Staff filter" value={paidShown ? 'all' : 'unpaid'} onChange={(event) => setPaidShown(event.target.value === 'all')} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold"><option value="unpaid">Hide resigned staff already paid</option><option value="all">Show all staff</option></select>
         <select value={month} onChange={(event) => setMonth(Number(event.target.value))} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => <option key={m} value={m}>{MONTH_NAMES[m - 1]} {year}</option>)}</select>
         <button type="button" disabled={Boolean(busy) || (!allStaff?.length && !removed.length)} onClick={() => { setPicked(removed.map((person) => person.code)); setRemoveOpen(!removeOpen); }} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b] disabled:opacity-40">Remove names{removed.length ? ` (${removed.length})` : ''}</button>
         <button type="button" onClick={() => setShow(!show)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b]">{show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}{show ? 'Hide amounts' : 'Show amounts'}</button>
