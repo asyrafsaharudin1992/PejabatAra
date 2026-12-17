@@ -28,7 +28,7 @@ export function missedStillOpen(date: string, today: string) {
 
 // Days still open where a clock is missing (no clock in, or a clock in without a clock out) and no request is active yet. Today is left out: the shift is not over.
 export function missedClockDates(days: { date: string; status: string; inTime: string; outTime: string }[], requests: { date: string; status: string; reason: string }[], today: string): { date: string; kind: 'in' | 'out' }[] {
-  return days.filter((day) => missedStillOpen(day.date, today) && day.date < today && !['off', 'upcoming', 'no-record', 'leave', 'exempt', 'no-times', 'extra'].includes(day.status))
+  return days.filter((day) => missedStillOpen(day.date, today) && day.date < today && !['off', 'upcoming', 'no-record', 'leave', 'leave-pending', 'exempt', 'no-times', 'extra'].includes(day.status))
     .filter((day) => !requests.some((request) => request.date === day.date && !['rejected', 'cancelled'].includes(request.status) && isMissedClock(request.reason)))
     .map((day) => ({ date: day.date, kind: (!day.inTime ? 'in' : !day.outTime ? 'out' : '') as 'in' | 'out' | '' }))
     .filter((day): day is { date: string; kind: 'in' | 'out' } => day.kind !== '');
