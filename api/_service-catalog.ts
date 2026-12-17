@@ -1,4 +1,5 @@
 import { officeAccess } from './_office-db.js';
+import { checkImageUpload } from './_image-check.js';
 
 async function payload(db: any, isAdmin: boolean) {
   const [{ data: folders, error: folderError }, { data: services, error: serviceError }, { data: faqs, error: faqError }] = await Promise.all([
@@ -34,9 +35,9 @@ export async function serviceCatalogHandler(req: any, res: any) {
   }
   else if (body.action === 'create_service') {
     const file = body.file; if (!body.title || !file?.base64 || !file?.name) return res.status(400).json({ error: 'A service title and poster are required.' });
-    const ext = file.name.toLowerCase().match(/\.(png|jpe?g|webp)$/)?.[1]; if (!ext) return res.status(400).json({ error: 'Use a PNG, JPG or WebP poster.' });
-    const path = `uploads/${crypto.randomUUID()}.${ext}`; const bytes = Buffer.from(file.base64, 'base64'); if (bytes.byteLength > 5 * 1024 * 1024) return res.status(400).json({ error: 'Poster must be 5MB or smaller.' });
-    const { error: uploadError } = await db.storage.from('service-posters').upload(path, bytes, { contentType: file.type || 'image/png', upsert: false }); if (uploadError) throw uploadError;
+    let picture; try { picture = checkImageUpload(file.name, file.base64, 5 * 1024 * 1024); } catch (problem: any) { return res.status(problem.status || 400).json({ error: problem.message }); }
+    const path = `uploads/${crypto.randomUUID()}.${picture.ext}`;
+    const { error: uploadError } = await db.storage.from('service-posters').upload(path, picture.bytes, { contentType: picture.type, upsert: false }); if (uploadError) throw uploadError;
     const { error } = await db.from('service_catalog_items').insert({ folder_id: body.folderId || null, storage_path: path, title: body.title, summary: body.summary || '', tags: body.tags || '' }); if (error) throw error;
   } else if (body.action === 'update_service') {
     // A service can have several posters (rows sharing a title); `ids` updates them together.

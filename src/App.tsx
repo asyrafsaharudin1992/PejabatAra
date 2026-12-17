@@ -50,6 +50,7 @@ import { useSharedReferences } from "./lib/useSharedReferences";
 import { KnowledgeView, ResourceModal } from "./ReferenceHub";
 import { KnowledgeResource, knowledgeResources } from "./portalData";
 import { useVisitingFrom } from "./lib/officeVisit";
+import { safeHttpUrl } from "./lib/safeUrl";
 
 type Category = "Quality of Service" | "Marketing" | "Locum Doctors" | "TeamARA" | "Collaborations";
 
@@ -2027,7 +2028,7 @@ export default function App({ embedded = false }: { embedded?: boolean } = {}) {
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                   {(selectedPortalFolder === "All" ? portalLinks : (groupedPortalLinks[selectedPortalFolder] as PortalLink[] || [])).map((link) => (
                     <div key={link.id} className="relative">
-                      <a href={link.url} target="_blank" rel="noopener noreferrer" title={link.url} className="group block min-h-[132px] rounded-[24px] bg-[#0b3d59] p-5 text-left text-white transition hover:-translate-y-0.5 hover:bg-[#104b6c]">
+                      <a href={safeHttpUrl(link.url) || undefined} target="_blank" rel="noopener noreferrer" title={link.url} className="group block min-h-[132px] rounded-[24px] bg-[#0b3d59] p-5 text-left text-white transition hover:-translate-y-0.5 hover:bg-[#104b6c]">
                         <div className="flex items-center justify-between">
                           <LinkLogo link={{ title: link.title, group: link.folder }} />
                           <ArrowRight className={cn("h-4 w-4 text-[#9bc8da] transition group-hover:translate-x-1", user?.role === "Superadmin" && "mr-16")} />

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { database, driveRequest, hash, required, syncPanelFiles } from './_panel-drive.js';
 import { errorReply } from './_office-db.js';
+import { timingSafeEqual } from 'node:crypto';
 
 function authorised(req: any) {
   const supplied = String(req.headers.authorization || '').replace(/^Bearer /, '');
   const expected = process.env.CRON_SECRET || process.env.PANEL_WATCH_SECRET;
-  return Boolean(expected && supplied && supplied === expected);
+  const a = Buffer.from(supplied), b = Buffer.from(expected || '');
+  return Boolean(expected && supplied && a.length === b.length && timingSafeEqual(a, b));
 }
 
 export default async function handler(req: any, res: any) {

@@ -29,9 +29,21 @@ export function lockedPayslipPdf(pages: Buffer[], password: string, title: strin
   });
 }
 
-export function payslipMessage(name: string, month: number, year: number, hint: string) {
+// Two pages go only to staff whose month was worked out again AND whose next month's payslip repays it (an adjustment noted "Repay ... overpayment").
+// Everyone else gets one page, even if ticked.
+const repays = (adjustments: unknown) => Array.isArray(adjustments) && adjustments.some((item: any) => /repay.*overpayment/i.test(String(item?.note || '')) && Number(item?.amount) < 0);
+export async function repaidNext(db: any, year: number, month: number, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const { data, error } = await db.from('hr_payslips').select('employee_id,adjustments:inputs->adjustments').eq('year', month === 12 ? year + 1 : year).eq('month', month === 12 ? 1 : month + 1).in('employee_id', ids);
+  if (error) throw error;
+  return new Set((data || []).filter((row: any) => repays(row.adjustments)).map((row: any) => row.employee_id));
+}
+const reworked = (again: unknown) => again != null && again !== '';
+
+export function payslipMessage(name: string, month: number, year: number, hint: string, twoPages = false) {
   const period = `${MONTHS[month - 1]} ${year}`;
-  return { subject: `Payslip of the Month - ${period}`, text: `Hi ${name},\n\nThis is your payslip for ${period}. To open the attached file, enter ${hint}.\n\nPlease keep this file private.\n\nRegards,\nHR` };
+  const pages = twoPages ? 'The file has two pages: page 1 is the initial payslip, and page 2 is the corrected version (Pengiraan Semula) for the same month, provided for reference to show the difference in nett pay.\n\n' : '';
+  return { subject: `Payslip of the Month - ${period}`, text: `Hi ${name},\n\nThis is your payslip for ${period}. To open the attached file, enter ${hint}.\n\n${pages}Please keep this file private.\n\nRegards,\nHR` };
 }
 
 export async function sendThroughBrevo(key: string, to: { email: string; name: string }, message: { subject: string; text: string }, file: { name: string; content: Buffer }, send: typeof fetch = fetch) {
@@ -54,14 +66,15 @@ export async function payslipEmailAction(req: any, res: any, db: any, user: any,
   // A test goes to whoever is signed in (HR's address if that account has none), never to the staff member.
   const tester = validEmail(user?.email) ? { email: String(user.email).trim(), name: 'Payslip test' } : PAYSLIP_SENDER;
   if (req.method === 'GET' && action === 'payslip_email_status') {
-    const { data: slips, error } = await db.from('hr_payslips').select('employee_id,finalPay:result->finalPay').eq('year', year).eq('month', month).eq('status', 'locked').limit(1000);
+    const { data: slips, error } = await db.from('hr_payslips').select('employee_id,finalPay:result->finalPay,again:result->recalculated->>net').eq('year', year).eq('month', month).eq('status', 'locked').limit(1000);
     if (error) throw error;
     const ids = (slips || []).map((row: any) => row.employee_id);
     const { data: people, error: peopleError } = ids.length ? await db.from('hr_employees').select('id,email,ic_no,passport_no').in('id', ids) : { data: [] as any[], error: null };
     if (peopleError) throw peopleError;
+    const repaid = await repaidNext(db, year, month, ids);
     const { sent } = await sentList(db, branchId);
     return res.status(200).json({ configured: !!key, hidden: hidden.has(period), sender: PAYSLIP_SENDER.email, testTo: tester.email, sent: sent[period] || {},
-      people: Object.fromEntries((people || []).map((person: any) => [person.id, { email: validEmail(person.email) ? String(person.email).trim() : '', problem: (slips || []).some((slip: any) => slip.employee_id === person.id && payslipHeld(slip)) ? 'Final pay not published yet' : !validEmail(person.email) ? 'No email address in the profile' : !payslipPassword(person) ? 'No IC or passport number in the profile' : '' }])) });
+      people: Object.fromEntries((people || []).map((person: any) => [person.id, { again: (slips || []).some((slip: any) => slip.employee_id === person.id && reworked(slip.again) && repaid.has(person.id)), email: validEmail(person.email) ? String(person.email).trim() : '', problem: (slips || []).some((slip: any) => slip.employee_id === person.id && payslipHeld(slip)) ? 'Final pay not published yet' : !validEmail(person.email) ? 'No email address in the profile' : !payslipPassword(person) ? 'No IC or passport number in the profile' : '' }])) });
   }
   if (req.method !== 'POST' || action !== 'payslip_email_send') throw fail(405, 'Method not allowed.');
   if (!key) throw fail(400, 'Email is not set up yet: add BREVO_API_KEY to the server settings, then deploy again.');
@@ -71,20 +84,21 @@ export async function payslipEmailAction(req: any, res: any, db: any, user: any,
   const images = (Array.isArray(body.images) ? body.images : []).slice(0, 2).map((item: unknown) => typeof item === 'string' && item.length < 2_000_000 ? Buffer.from(item.replace(/^data:image\/jpeg;base64,/, ''), 'base64') : Buffer.alloc(0));
   if (!images.length || images.some((image: Buffer) => image.length < 1000 || image[0] !== 0xff || image[1] !== 0xd8)) throw fail(400, 'The payslip picture did not arrive. Try again.');
   const [{ data: slip, error }, { data: person, error: personError }] = await Promise.all([
-    db.from('hr_payslips').select('status,finalPay:result->finalPay').eq('employee_id', id).eq('year', year).eq('month', month).maybeSingle(),
+    db.from('hr_payslips').select('status,finalPay:result->finalPay,again:result->recalculated->>net').eq('employee_id', id).eq('year', year).eq('month', month).maybeSingle(),
     db.from('hr_employees').select('full_name,employee_code,email,ic_no,passport_no').eq('id', id).maybeSingle(),
   ]);
   if (error || personError) throw error || personError;
   if (!person || slip?.status !== 'locked') throw fail(400, 'Only a locked payslip can be emailed.');
   if (!test && payslipHeld(slip)) throw fail(400, 'Publish this final pay first (Salary adjustment).');
-  // One payslip only (a month worked out again is sent at the worked-out figures). An old page still open in the browser would send two pictures.
-  if (images.length !== 1) throw fail(400, 'Refresh the page, then send again.');
+  // One payslip, unless the staff member has a deduction: a month worked out again where they were paid more ( a staff member with a deduction (page 1 as paid, page 2 Pengiraan Semula). An old page still open would send the wrong count.
+  const twoPages = reworked(slip.again) && (await repaidNext(db, year, month, [id])).has(id);   // decided here, not by the page: everyone else gets one page
+  if (images.length !== (twoPages ? 2 : 1)) throw fail(400, 'Refresh the page, then send again.');
   const lock = payslipPassword(person);
   if (!lock) throw fail(400, 'No IC or passport number in the profile.');
   if (!test && !validEmail(person.email)) throw fail(400, 'No email address in the profile.');
   const before = await sentList(db, branchId);
   if (!test && before.sent[period]?.[id] && body.again !== true) throw fail(409, 'Already emailed for this month.');
-  const message = payslipMessage(person.full_name, month, year, lock.hint);
+  const message = payslipMessage(person.full_name, month, year, lock.hint, twoPages);
   const pdf = await lockedPayslipPdf(images, lock.password, message.subject);
   await sendThroughBrevo(key, test ? tester : { email: String(person.email).trim(), name: person.full_name }, test ? { ...message, subject: `[TEST ${person.employee_code}] ${message.subject}` } : message, { name: `Payslip_${person.employee_code}_${period}.pdf`, content: pdf });
   if (test) return res.status(200).json({ sent: true, test: true, to: tester.email });

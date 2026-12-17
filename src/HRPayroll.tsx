@@ -77,13 +77,17 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
   // Unlock a month run in AraOffice (a mistake found after locking): the reason is asked on the page, not in a pop-up.
   const [unlocking, setUnlocking] = useState(false);
   const [reason, setReason] = useState('');
+  // Names taken off this month's pay run (for example someone who never started): ticked here, saved, and left out of the run and the draft.
+  const [removed, setRemoved] = useState<{ code: string; name: string; company: string }[]>([]);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const load = async () => {
     setStaff(null); setNote('');
     try {
       const response = await officeFetch(`${API}&action=payroll_month&year=${year}&month=${month}`);
       const data = await response.json();
       if (data.error) throw new Error(data.error);
-      setAsOf(data.asOf); setComparison(Boolean(data.comparison));
+      setAsOf(data.asOf); setComparison(Boolean(data.comparison)); setRemoved(Array.isArray(data.removed) ? data.removed : []);
       setStaff(data.staff);
       setInputs(Object.fromEntries(data.staff.map((member: RunStaff) => [member.id, { ...NO_INPUTS, ...(member.payslip?.inputs || {}) }])));
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to load the pay run.'); setStaff([]); }
@@ -150,6 +154,14 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
     downloadBlob([[head, ...lines].map((row) => row.map(cell).join(',')).join('\r\n')], `PayrollSummary_${year}-${String(month).padStart(2, '0')}.csv`, 'text/csv');
   };
   const cell = (value: number) => show ? fmt(value) : '••••';
+  const saveRemoved = async () => {
+    setBusy('remove'); setNote('');
+    try {
+      const response = await officeFetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'payroll_remove_save', year, month, codes: picked }) });
+      const result = await response.json(); if (!response.ok || result.error) throw new Error(result.error || 'Unable to save.');
+      setRemoveOpen(false); await load(); setNote(picked.length ? `${picked.length} name(s) removed from ${MONTH_NAMES[month - 1]}.` : 'Everyone is back on the pay run.');
+    } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to save.'); } finally { setBusy(''); }
+  };
   const period = payPeriod(year, month);
   const dmy = (value: string) => value.split('-').reverse().join('/');
   return <section className={card}>
@@ -158,9 +170,16 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label="Branch" value={branch} onChange={(event) => setBranch(event.target.value as 'both' | 'KJ' | 'SK')} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold"><option value="both">Both · KJ and SK</option><option value="KJ">KJ · Kajang</option><option value="SK">SK · Seri Kembangan</option></select>
         <select value={month} onChange={(event) => setMonth(Number(event.target.value))} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => <option key={m} value={m}>{MONTH_NAMES[m - 1]} {year}</option>)}</select>
+        <button type="button" disabled={Boolean(busy) || (!allStaff?.length && !removed.length)} onClick={() => { setPicked(removed.map((person) => person.code)); setRemoveOpen(!removeOpen); }} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b] disabled:opacity-40">Remove names{removed.length ? ` (${removed.length})` : ''}</button>
         <button type="button" onClick={() => setShow(!show)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b]">{show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}{show ? 'Hide amounts' : 'Show amounts'}</button>
       </div>
     </div>
+    {removeOpen && <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+      <p className="font-semibold text-slate-800">Take anyone off the {MONTH_NAMES[month - 1]} pay run?</p>
+      <p className="mt-1 text-xs text-slate-500">Tick the names to remove from this month only (for example someone who never started). Their draft payslip is deleted and they no longer show here. Their profile is not touched. Untick to put a name back. Names with a locked payslip are not listed.</p>
+      <div className="mt-3 grid max-h-64 gap-1 overflow-y-auto sm:grid-cols-2">{[...(allStaff || []).filter((member) => member.payslip?.status !== 'locked').map((member) => ({ code: member.employeeCode, name: member.fullName, company: member.company })), ...removed].map((person) => <label key={person.code} className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" checked={picked.includes(person.code)} onChange={(event) => setPicked(event.target.checked ? [...picked, person.code] : picked.filter((code) => code !== person.code))} /><span>{person.name} <span className="text-slate-400">· {person.code} · {person.company}</span></span></label>)}</div>
+      <div className="mt-3 flex gap-2"><button type="button" disabled={Boolean(busy)} onClick={() => void saveRemoved()} className="h-9 rounded-xl bg-slate-800 px-4 text-sm font-bold text-white disabled:opacity-40">{busy === 'remove' ? 'Saving…' : 'Save names'}</button><button type="button" onClick={() => setRemoveOpen(false)} className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-600">Cancel</button></div>
+    </div>}
     <details className="mt-3 rounded-xl bg-[#f4fafd] p-3 text-sm text-slate-600">
       <summary className="cursor-pointer font-semibold text-[#0b587b]">How to use this page (short guide)</summary>
       <ol className="mt-2 list-decimal space-y-1.5 pl-5 leading-6">

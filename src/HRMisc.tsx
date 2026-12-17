@@ -9,6 +9,7 @@ import { HRSotm } from './HRSotm';
 import { HRBirthday } from './HRBirthday';
 import { HRStaffComms } from './HRFluForm';
 import { HRMemoCreator } from './HRMemoCreator';
+import { safeHttpUrl } from './lib/safeUrl';
 
 // Office HR > Miscellaneous: four cards. Important links, posters HR shares on WhatsApp, notes (optionally with a due date that shows on the HR calendar) and
 // things HR prints often. Each card opens its own page; HR adds and removes everything here.
@@ -171,8 +172,8 @@ export function HRMisc({ onError }: { onError: (message: string) => void }) {
       </div>
 
       {current.kind === 'link' && (of('link').length === 0 ? <Empty text="No links yet." /> : <ul className="divide-y divide-slate-100">{of('link').map((item) => <li key={item.id} className="flex flex-wrap items-center gap-3 py-3">
-        <div className="min-w-0 flex-1"><a href={item.url} target="_blank" rel="noopener noreferrer" className="block truncate font-semibold text-[#0b587b] hover:underline">{item.title}</a><p className="truncate text-xs text-slate-500">{item.url}</p>{item.body && <p className="mt-0.5 text-xs text-slate-500">{item.body}</p>}</div>
-        <a href={item.url} target="_blank" rel="noopener noreferrer" className={button}><ExternalLink className="h-3.5 w-3.5" />Open</a>
+        <div className="min-w-0 flex-1"><a href={safeHttpUrl(item.url) || undefined} target="_blank" rel="noopener noreferrer" className="block truncate font-semibold text-[#0b587b] hover:underline">{item.title}</a><p className="truncate text-xs text-slate-500">{item.url}</p>{item.body && <p className="mt-0.5 text-xs text-slate-500">{item.body}</p>}</div>
+        <a href={safeHttpUrl(item.url) || undefined} target="_blank" rel="noopener noreferrer" className={button}><ExternalLink className="h-3.5 w-3.5" />Open</a>
         <button onClick={() => void copy(item.url)} className={button}><Copy className="h-3.5 w-3.5" />Copy</button>
         <button onClick={() => whatsapp(`${item.title}\n${item.url}`)} className={button}><MessageCircle className="h-3.5 w-3.5" />WhatsApp</button>
         <button onClick={() => setEdit({ id: item.id, kind: 'link', title: item.title, url: item.url, body: item.body, dueOn: '' })} className={button} aria-label="Edit"><Pencil className="h-3.5 w-3.5" /></button>
@@ -197,7 +198,7 @@ export function HRMisc({ onError }: { onError: (message: string) => void }) {
 
       {current.kind === 'print' && (of('print').length === 0 ? <Empty text="Nothing to print yet. Add a form or file HR prints often." /> : <div className="grid gap-4 sm:grid-cols-2">{of('print').map((item) => item.fileName ? <FileCard key={item.id} item={item} busy={busy} onEdit={() => setUpload({ id: item.id, kind: item.kind === 'print' ? 'print' : 'poster', title: item.title, body: item.body, file: null })} onDelete={() => remove(item)} onError={onError} onNotice={setNotice} mode="print" /> : <div key={item.id} className="flex flex-col rounded-2xl border border-slate-100 bg-white p-4 shadow-sm">
         <p className="flex items-center gap-2 font-semibold"><Link2 className="h-4 w-4 text-violet-500" />{item.title}</p><p className="mt-1 truncate text-xs text-slate-500">{item.url}</p>{item.body && <p className="mt-1 text-xs text-slate-500">{item.body}</p>}
-        <div className="mt-3 flex flex-wrap gap-2"><a href={item.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700"><Printer className="h-3.5 w-3.5" />Open to print</a>
+        <div className="mt-3 flex flex-wrap gap-2"><a href={safeHttpUrl(item.url) || undefined} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700"><Printer className="h-3.5 w-3.5" />Open to print</a>
           <button onClick={() => setEdit({ id: item.id, kind: 'print', title: item.title, url: item.url, body: item.body, dueOn: '' })} className={button} aria-label="Edit"><Pencil className="h-3.5 w-3.5" /></button>
           <button onClick={() => remove(item)} disabled={busy} className="rounded-lg p-2 text-rose-600 hover:bg-rose-50" aria-label="Delete"><Trash2 className="h-4 w-4" /></button></div></div>)}</div>)}
       {current.kind === 'print' && <button onClick={() => setEdit({ kind: 'print', title: '', url: '', body: '', dueOn: '' })} className="text-sm font-semibold text-[#0b587b] hover:underline">Or add a link to print instead of a file</button>}

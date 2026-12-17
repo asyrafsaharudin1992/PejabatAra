@@ -6,11 +6,14 @@ dotenv.config({ path: '.env.local' });
 dotenv.config();
 
 const app = express();
-app.use(cors());
+// Development only: the local API listens on 127.0.0.1 and answers only the local app, not any website the developer happens to open.
+app.use(cors({ origin: [/^http:\/\/(localhost|127\.0\.0\.1):\d+$/] }));
 app.use(express.json({ limit: '5mb' }));
 
 app.all('/api/:route', async (req, res) => {
   const { route } = req.params;
+  // Only the name of a file in this folder (letters, digits, dashes): never a path.
+  if (!/^[a-z0-9-]+$/i.test(route)) return res.status(400).json({ error: 'Unknown API route.' });
 
   if (process.env.GOOGLE_PRIVATE_KEY) {
     process.env.GOOGLE_PRIVATE_KEY = process.env.GOOGLE_PRIVATE_KEY

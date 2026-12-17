@@ -11,7 +11,7 @@ import { PayFlag, type PayFlagKind } from './PayFlag';
 // open until it finishes. Each payslip is drawn here as it is previewed (identity and bank numbers hidden) and locked and sent by the server.
 const API = '/api/status?resource=hr';
 type Line = { id: string; code: string; name: string; company: string; status: 'draft' | 'locked'; flag?: PayFlagKind };
-type Status = { configured: boolean; hidden: boolean; sender: string; testTo: string; sent: Record<string, { at: string; by: string }>; people: Record<string, { email: string; problem: string }> };
+type Status = { configured: boolean; hidden: boolean; sender: string; testTo: string; sent: Record<string, { at: string; by: string }>; people: Record<string, { email: string; problem: string; again?: boolean }> };
 
 const call = async (query: string, options?: RequestInit) => {
   const response = await officeFetch(`${API}&${query}`, options); const result = await response.json().catch(() => ({}));
@@ -20,13 +20,13 @@ const call = async (query: string, options?: RequestInit) => {
 };
 
 // The payslip drawn outside the screen, as a JPEG picture.
-async function slipPicture(slip: HRSlip) {
+async function slipPicture(slip: HRSlip, marked = false) {
   const holder = document.createElement('div');
   holder.style.cssText = 'position:absolute;left:-10000px;top:0;width:210mm;background:#fff';
   document.body.appendChild(holder);
   const root = createRoot(holder);
   try {
-    flushSync(() => root.render(<HRPayslipSheet slip={slip} reveal />));
+    flushSync(() => root.render(<HRPayslipSheet slip={slip} reveal marked={marked} />));
     await Promise.all([document.fonts.ready, ...Array.from(holder.querySelectorAll('img'), (image) => image.decode().catch(() => undefined))]);
     return (await pageToCanvas(holder)).toDataURL('image/jpeg', 0.9);
   } finally { root.unmount(); holder.remove(); }
@@ -48,10 +48,12 @@ export function HRPayslipEmail({ year, month, lines }: { key?: string; year: num
   const unsent = locked.filter((line) => ready(line) && !status?.sent[line.id]);
   const blocked = !status || !status.configured || status.hidden || !!progress;
   const send = async (line: Line, test: boolean) => {
-    const view = await call(`action=payslip_view&employeeId=${line.id}&year=${year}&month=${month}`);
-    // One payslip only (the server already gives the worked-out figures for a month that was worked out again).
-    const images = [await slipPicture(view.payslip)];
-    await call('action=payslip_email_send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employeeId: line.id, year, month, images, test, again: !!status?.sent[line.id] }) });
+    const twoPages = !!status?.people[line.id]?.again;
+    const view = await call(`action=payslip_view&employeeId=${line.id}&year=${year}&month=${month}${twoPages ? '&marked=1' : ''}`);
+    // One payslip (the worked-out figures) unless two pages were chosen for this person: the one as paid, then the Pengiraan Semula one.
+    if (twoPages && !(view.asPaid && view.marked)) throw new Error('Two pages are only for a month worked out again. Refresh the page.');
+    const images = twoPages ? [await slipPicture(view.asPaid), await slipPicture(view.marked, true)] : [await slipPicture(view.payslip)];
+    await call('action=payslip_email_send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employeeId: line.id, year, month, images, test, twoPages, again: !!status?.sent[line.id] }) });
   };
   const run = async (list: Line[], test: boolean) => {
     stop.current = false; setConfirming(false); setMessage(''); setFailed({});

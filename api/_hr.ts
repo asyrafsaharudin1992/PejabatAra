@@ -16,7 +16,7 @@ import { ADJUSTMENT_TYPES, calculatePayslip, hourlyRate, NO_INPUTS, payPeriod, p
 import { epcbFile, epfFormA, socsoFile } from '../src/lib/payrollFiles.js';
 import { fluFormHr, fluFormOpen } from './_staff-forms.js';
 import { pdfFormHrAction } from './_pdf-forms.js';
-import { PAYSLIP_STAFF, cleanAdjustments, finalPayslipSheet, payslipSheet } from './_payslip-sheet.js';
+import { PAYSLIP_STAFF, cleanAdjustments, finalPayslipSheet, payslipSheet, recalculatedSheet } from './_payslip-sheet.js';
 import { infotechSlip } from './_payslip-infotech.js';
 import { payslipEmailAction } from './_payslip-email.js';
 import { hiddenPayslips } from './_payslip-hidden.js';
@@ -319,6 +319,22 @@ async function keepRosterOriginal(db: any, userId: string, month: string, force 
   if (saveError) throw saveError;
 }
 const bulkTries = new Map<string, { count: number; since: number }>();
+// Wrong-password tries for the "Download all" check are kept in the database (by user), not in server memory: each server instance has its own
+// memory, so a counter kept there could be restarted by an attacker simply by spreading the tries over instances.
+const TRIES_KEY = 'bulk_download_tries';
+async function readTries(db: any, userId: string): Promise<{ count: number; since: number }> {
+  try { const branch = await branchId(db, 'AraOffice HR Private', false); if (!branch) return { count: 0, since: Date.now() }; const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', TRIES_KEY).maybeSingle(); const entry = data?.payload?.users?.[userId]; return entry && Number.isFinite(entry.count) ? { count: Number(entry.count), since: Number(entry.since) } : { count: 0, since: Date.now() }; } catch { return bulkTries.get(userId) || { count: 0, since: Date.now() }; }
+}
+async function writeTries(db: any, userId: string, entry: { count: number; since: number } | null, updatedBy: string) {
+  if (entry) bulkTries.set(userId, entry); else bulkTries.delete(userId);
+  try {
+    const branch = await branchId(db, 'AraOffice HR Private', true);
+    const { data: row } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', TRIES_KEY).maybeSingle();
+    const users = { ...(row?.payload?.users || {}) }; if (entry) users[userId] = entry; else delete users[userId];
+    const record: any = { branch_id: branch, state_key: TRIES_KEY, payload: { users }, updated_at: new Date().toISOString(), updated_by: updatedBy };
+    if (row) await db.from('portal_state').update(record).eq('branch_id', branch).eq('state_key', TRIES_KEY); else await db.from('portal_state').insert(record);
+  } catch { /* the in-memory count still applies */ }
+}
 const todayMY = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
 
 async function payrollContext(db: any, year: number, month: number, viewOnly = false) {
@@ -417,11 +433,26 @@ async function payrollContext(db: any, year: number, month: number, viewOnly = f
   const payslips = payslipRead.data || [];
   // Not on this month's pay run: staff who start after its pay period (unless a payslip was already saved for them).
   const onRun = (row: any) => joinedForPay(row.join_date, year, month) || payslips.some((item: any) => item.employee_id === row.id && item.month === month);
-  const staff = (staffRows || []).filter(onRun).map((row: any) => {
+  // Names HR took off this month's pay run (a person who never started, for example): a list of staff codes for the month.
+  let removedCodes = new Set<string>();
+  try { const branch = await branchId(db, 'AraOffice HR Private', false); if (branch) { const { data } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'payroll_removed').maybeSingle(); removedCodes = new Set<string>(Array.isArray(data?.payload?.months?.[`${year}-${String(month).padStart(2, '0')}`]) ? data.payload.months[`${year}-${String(month).padStart(2, '0')}`] : []); } } catch { /* none removed */ }
+  const removed = (staffRows || []).filter((row: any) => removedCodes.has(row.employee_code)).map((row: any) => ({ code: row.employee_code, name: row.full_name, company: row.company }));
+  const staff = (staffRows || []).filter((row: any) => onRun(row) && !removedCodes.has(row.employee_code)).map((row: any) => {
     const own = payslips.filter((item: any) => item.employee_id === row.id);
     const earlier = own.filter((item: any) => item.month > baseMonth && item.month < month);
     const start = base.get(row.id);
-    const ytd = comparison ? { wages: Number(start?.prev_wages || 0), kwspRelief: Number(start?.prev_kwsp_relief || 0), pcbPaid: Number(start?.prev_pcb_paid || 0), zakatPaid: Number(start?.zakat_paid || 0) } : { wages: Number(start?.wages || 0), kwspRelief: Number(start?.kwsp_relief || 0), pcbPaid: Number(start?.pcb_paid || 0), zakatPaid: Number(start?.zakat_paid || 0) };
+    let ytd = comparison ? { wages: Number(start?.prev_wages || 0), kwspRelief: Number(start?.prev_kwsp_relief || 0), pcbPaid: Number(start?.prev_pcb_paid || 0), zakatPaid: Number(start?.zakat_paid || 0) } : { wages: Number(start?.wages || 0), kwspRelief: Number(start?.kwsp_relief || 0), pcbPaid: Number(start?.pcb_paid || 0), zakatPaid: Number(start?.zakat_paid || 0) };
+    // A month already in the totals (brought over from Infotech) is shown as it stood before that month: the totals are as at its end, so the earlier slips are added up instead.
+    // This is what the contribution details (the eye icons) read as Y, K and X, so the month is not counted twice.
+    if (!comparison && month <= baseMonth) {
+      const before = own.filter((item: any) => item.month < month && item.status === 'locked').map((item: any) => slipFigures(item.result));
+      ytd = {
+        wages: Math.round(before.reduce((sum: number, item: any) => sum + taxableGross(item), 0) * 100) / 100,
+        kwspRelief: Math.min(4000, Math.round(before.reduce((sum: number, item: any) => sum + Number(item?.kwspEmployee || 0), 0) * 100) / 100),
+        pcbPaid: Math.round(before.reduce((sum: number, item: any) => sum + Number(item?.pcb || 0), 0) * 100) / 100,
+        zakatPaid: month === baseMonth ? Number(start?.zakat_paid || 0) : 0,
+      };
+    }
     let earlierLocked = true;
     for (let m = baseMonth + 1; m < month && !comparison; m++) {
       const slip = earlier.find((item: any) => item.month === m);
@@ -439,7 +470,7 @@ async function payrollContext(db: any, year: number, month: number, viewOnly = f
       attendanceRestPh: { restDays: Math.round((attendanceRestPh.get(row.id)?.restDays || 0) * 100) / 100, phDays: Math.round((attendanceRestPh.get(row.id)?.phDays || 0) * 100) / 100 }, attendanceUnpaid: Math.round((attendanceUnpaid.get(row.id) || 0) * 100) / 100, attendanceOt: Object.fromEntries(Object.entries(attendanceOt.get(row.id) || {}).map(([key, value]) => [key, Math.round(Number(value) * 100) / 100])), settings: row.payroll_settings || {}, joinDate: row.join_date || null, resignDate: row.resign_date || null, status: row.status, ytd, hasYtd: Boolean(start), earlierLocked, payslip: slip ? { status: slip.status, inputs: slip.inputs, result: slip.result } : null,
     };
   });
-  return { asOf: `${MONTHS[baseMonth - 1].toUpperCase()} ${year}`, baseMonth, comparison, staff };
+  return { asOf: `${MONTHS[baseMonth - 1].toUpperCase()} ${year}`, baseMonth, comparison, staff, removed };
 }
 // A poster (an image) or a file to print (a PDF or an image) from the page: checked by its first bytes, up to 3 MB. Returns what to store.
 function readMiscFile(body: any, fileKind: 'poster' | 'print') {
@@ -2376,12 +2407,36 @@ export async function hrHandler(req: any, res: any) {
       return res.status(200).json({ months, cost, paidStaff, headcount, joined, left });
     }
 
+    // Take names off one month's pay run (a list of staff codes for the month; an empty list puts everyone back). A draft payslip of a removed name is deleted; a locked one blocks it.
+    if (req.method === 'POST' && action === 'payroll_remove_save') {
+      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+      const year = Math.round(Number(body.year)), month = Math.round(Number(body.month));
+      if (!(year >= 2020 && year <= 2100) || !(month >= 1 && month <= 12)) throw fail(400, 'Choose a month.');
+      const key = `${year}-${String(month).padStart(2, '0')}`;
+      const codes = [...new Set((Array.isArray(body.codes) ? body.codes : []).map((code: unknown) => text(code, 20)).filter((code: string) => /^[A-Za-z0-9-]{3,20}$/.test(code)))].slice(0, 200) as string[];
+      const { data: people } = codes.length ? await db.from('hr_employees').select('id,employee_code,full_name').in('employee_code', codes) : { data: [] };
+      const ids = (people || []).map((person: any) => person.id);
+      const { data: slips } = ids.length ? await db.from('hr_payslips').select('employee_id,status').eq('year', year).eq('month', month).in('employee_id', ids) : { data: [] };
+      const lockedIds = new Set((slips || []).filter((slip: any) => slip.status === 'locked').map((slip: any) => slip.employee_id));
+      const lockedNames = (people || []).filter((person: any) => lockedIds.has(person.id)).map((person: any) => person.full_name);
+      if (lockedNames.length) throw fail(409, `${lockedNames.join(', ')} already ${lockedNames.length > 1 ? 'have' : 'has'} a locked payslip for this month, so cannot be removed.`);
+      const branch = await branchId(db, 'AraOffice HR Private', true);
+      const { data: existing } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'payroll_removed').maybeSingle();
+      const was: string[] = Array.isArray(existing?.payload?.months?.[key]) ? existing.payload.months[key] : [];
+      const months = { ...(existing?.payload?.months || {}), [key]: codes };
+      const row: any = { branch_id: branch, state_key: 'payroll_removed', payload: { months }, updated_at: now, updated_by: user.id };
+      const { error } = existing ? await db.from('portal_state').update(row).eq('branch_id', branch).eq('state_key', 'payroll_removed') : await db.from('portal_state').insert(row);
+      if (error) throw error;
+      if (ids.length) { const { error: dropError } = await db.from('hr_payslips').delete().eq('year', year).eq('month', month).eq('status', 'draft').in('employee_id', ids); if (dropError) throw dropError; }
+      await db.from('hr_audit').insert({ employee_id: null, action: 'update', changes: { payroll_removed: [`${key}: ${was.join(', ') || 'none'}`, `${key}: ${codes.join(', ') || 'none'}`] }, changed_by: user.id }).then(() => null, () => null);
+      return res.status(200).json({ success: true, removed: codes });
+    }
     if (action === 'payroll_month' || action === 'payroll_save') {
       const year = Math.round(Number(req.query.year ?? body.year)), month = Math.round(Number(req.query.month ?? body.month));
       if (!(year >= 2020 && year <= 2100) || !(month >= 1 && month <= 12)) throw fail(400, 'Choose a month.');
       const context = await payrollContext(db, year, month, req.method === 'GET');
       // A month already paid (brought over from Infotech) lists only the staff who were paid in it.
-      if (req.method === 'GET') return res.status(200).json({ year, month, asOf: context.asOf, comparison: context.comparison, staff: month <= context.baseMonth ? context.staff.filter((member: any) => member.payslip) : context.staff });
+      if (req.method === 'GET') return res.status(200).json({ year, month, asOf: context.asOf, comparison: context.comparison, removed: context.removed, staff: month <= context.baseMonth ? context.staff.filter((member: any) => member.payslip) : context.staff });
       if (req.method !== 'POST') throw fail(405, 'Method not allowed');
       const lock = body.lock === true;
       if (lock && context.comparison) throw fail(400, 'This month is only for comparison with Infotech and cannot be locked.');
@@ -2548,7 +2603,7 @@ export async function hrHandler(req: any, res: any) {
       ]);
       if (error) throw error;
       if (!slip || !me) throw fail(404, 'That payslip is not available.');
-      return res.status(200).json({ status: slip.status, payslip: await finalPayslipSheet(db, id, slip, me), asPaid: slip.result?.recalculated ? await payslipSheet(db, id, slip, me) : null });   // `payslip` is the one staff and the emails get; `asPaid` is only for HR's Payslip 1 / 2 choice
+      return res.status(200).json({ status: slip.status, payslip: await finalPayslipSheet(db, id, slip, me), asPaid: slip.result?.recalculated ? await payslipSheet(db, id, slip, me) : null, ...(req.query.marked === '1' && slip.result?.recalculated ? { marked: await recalculatedSheet(db, id, slip, me) } : {}) });   // `payslip` is the one staff and the emails get; `asPaid` is only for HR's Payslip 1 / 2 choice
     }
 
     // Maybank2U bulk payment file for one company's pay of a month, in the layout Infotech produces (checked against the October file).
@@ -2952,7 +3007,7 @@ export async function hrHandler(req: any, res: any) {
     if (req.method === 'POST' && action === 'bulk_verify') {
       if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
       const key = String(user.id);
-      const now = Date.now(), entry = bulkTries.get(key) || { count: 0, since: now };
+      const now = Date.now(), entry = await readTries(db, key);
       if (now - entry.since > 15 * 60000) { entry.count = 0; entry.since = now; }
       if (entry.count >= 5) throw fail(429, 'Too many wrong passwords. Wait 15 minutes and try again.');
       const password = String(body.password || '');
@@ -2971,8 +3026,8 @@ export async function hrHandler(req: any, res: any) {
         if (checked.ok) { passed = true; break; }
         if (checked.status !== 400) problem = `The password check could not be done (code ${checked.status}). Try again.`;
       }
-      if (!passed) { if (problem) throw fail(502, problem); entry.count += 1; bulkTries.set(key, entry); throw fail(400, 'That password is not correct. Use the HR account password.'); }
-      bulkTries.delete(key);
+      if (!passed) { if (problem) throw fail(502, problem); entry.count += 1; await writeTries(db, key, entry, user.id); throw fail(400, 'That password is not correct. Use the HR account password.'); }
+      if (entry.count) await writeTries(db, key, null, user.id);
       try {
         const branch = await branchId(db, 'AraOffice HR Private', true);
         const { data: row } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', 'bulk_download_log').maybeSingle();

@@ -121,7 +121,8 @@ export function contributionCalculation(kind: ContributionKind, person: Person, 
     `P = [${fmt(input.earnedBefore - w.kBefore)} + ${fmt(input.thisMonth - w.k1)} + ${fmt(input.nextMonth * n - w.k2Total)} + 0.00] − ${fmt(w.relief)} = ${fmt(w.chargeable)}`,
     'MTD = [(P − M) × R + B − (Z + X)] / (n + 1)',
     `Tax on P = (${fmt(Math.max(0, w.chargeable))} − ${fmt(band.m)}) × ${band.r} + ${fmt(band.b)} = ${fmt((Math.max(0, w.chargeable) - band.m) * band.r + band.b)}${w.tax === 0 ? ', so the tax is 0.00' : ''}`,
-    `MTD = [${fmt(w.tax)} − (${fmt(person.ytd.zakatPaid)} + ${fmt(person.ytd.pcbPaid)})] / ${n + 1} = ${fmt(w.left / (n + 1))}, taken to the next 5 sen: ${fmt(out.pcb)}`,
+    `MTD = [${fmt(w.tax)} − (${fmt(person.ytd.zakatPaid)} + ${fmt(person.ytd.pcbPaid)})] / ${n + 1} = ${fmt(w.left / (n + 1))}, taken to the next 5 sen: ${fmt(w.pcb)}`,
+    ...(Math.abs(w.pcb - out.pcb) >= 0.05 ? [`This month was paid ${fmt(out.pcb)} in Infotech: it estimated the wages of the coming months differently from this month's wages, so its figure is not the same as this working.`] : []),
   ];
 }
 

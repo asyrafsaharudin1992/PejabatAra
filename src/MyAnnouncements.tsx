@@ -4,6 +4,7 @@ import { assessmentFetch } from './AssessmentRoom';
 import FluForm from './FluForm';
 import MyPdfForms from './MyPdfForms';
 import SotmVoteCard from './SotmVoteCard';
+import { safeHttpUrl } from './lib/safeUrl';
 
 // Announcements inside Individual Sign In: each clinic assistant and Clinical Admin sees the announcements here, opens
 // the memo each one refers to, then records that they have read it. The Clinical Assistants office only shows who has.
@@ -39,10 +40,10 @@ export default function MyAnnouncements({ onChange }: { onChange: (unread: numbe
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#0b587b]">This announcement is for: {audienceOf(item.audience)}</p>
       <div className="flex flex-wrap items-center gap-2"><h2 className="text-base font-semibold text-[#14233b]">{item.title}</h2>{item.important && <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-rose-600">Important</span>}</div>
       <p className="mt-1 text-xs text-slate-400">{item.date}</p>
-      <div className="mt-3 text-sm leading-6 text-slate-700">{item.lines.map((line, index) => line.url ? <a key={index} href={line.url} target="_blank" rel="noopener noreferrer" className="my-0.5 flex items-start gap-1.5 font-semibold text-[#0b587b] underline decoration-[#0b587b]/40 underline-offset-2 hover:text-[#08435e]"><ExternalLink className="mt-1 h-3.5 w-3.5 shrink-0" /><span className="min-w-0 break-words">{line.text.replace(/^\s*[-*•]\s*/, '')}</span></a> : <p key={index} className="min-h-[1.5em] whitespace-pre-line">{line.text}</p>)}</div>
+      <div className="mt-3 text-sm leading-6 text-slate-700">{item.lines.map((line, index) => line.url ? <a key={index} href={safeHttpUrl(line.url) || undefined} target="_blank" rel="noopener noreferrer" className="my-0.5 flex items-start gap-1.5 font-semibold text-[#0b587b] underline decoration-[#0b587b]/40 underline-offset-2 hover:text-[#08435e]"><ExternalLink className="mt-1 h-3.5 w-3.5 shrink-0" /><span className="min-w-0 break-words">{line.text.replace(/^\s*[-*•]\s*/, '')}</span></a> : <p key={index} className="min-h-[1.5em] whitespace-pre-line">{line.text}</p>)}</div>
       {item.memos.length > 0 && <div className="mt-4 space-y-2"><p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Related memo</p>
         {item.memos.map((memo) => memo.url
-          ? <a key={memo.title} href={memo.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-xl bg-[#e9f6fb] px-3 py-2.5 text-sm font-semibold text-[#0b587b] hover:bg-[#d8eff8]"><FileText className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 break-words">{memo.title}</span><ExternalLink className="h-4 w-4 shrink-0" /></a>
+          ? <a key={memo.title} href={safeHttpUrl(memo.url) || undefined} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-xl bg-[#e9f6fb] px-3 py-2.5 text-sm font-semibold text-[#0b587b] hover:bg-[#d8eff8]"><FileText className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 break-words">{memo.title}</span><ExternalLink className="h-4 w-4 shrink-0" /></a>
           : <p key={memo.title} className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2.5 text-sm text-slate-600"><FileText className="h-4 w-4 shrink-0" />{memo.title}</p>)}</div>}
       {data.listed && <div className="mt-4 border-t border-slate-100 pt-4">
         {item.readAt

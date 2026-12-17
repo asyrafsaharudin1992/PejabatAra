@@ -1,5 +1,6 @@
 import { officeAccess, errorReply } from './_office-db.js';
 import { announcementStaff } from './_announcements.js';
+import { checkImageUpload } from './_image-check.js';
 
 const BRANCH_NAME = 'AraSpace Clinical Assistants';
 const WORKSPACE_KEY = 'ca_workspace';
@@ -53,13 +54,10 @@ const photosOf = (payload: any) => new Set<string>((payload?.procedures || []).m
 async function uploadProcedurePhoto(db: any, body: any) {
   const target = (body.payload.procedures || []).find((item: any) => item.id === body.photoFor);
   if (!target) throw Object.assign(new Error('That procedure no longer exists.'), { status: 400 });
-  const ext = String(body.photo.name || '').toLowerCase().match(/\.(png|jpe?g|webp)$/)?.[1];
-  if (!ext || !body.photo.base64) throw Object.assign(new Error('Use a PNG, JPG or WebP photo.'), { status: 400 });
-  const bytes = Buffer.from(body.photo.base64, 'base64');
-  if (bytes.byteLength > 2 * 1024 * 1024) throw Object.assign(new Error('Photo must be 2MB or smaller.'), { status: 400 });
+  const picture = checkImageUpload(body.photo.name, body.photo.base64, 2 * 1024 * 1024);
   // A fresh name each time, so the year-long browser cache never shows an old photo.
-  const path = `uploads/${crypto.randomUUID()}.${ext}`;
-  const { error } = await db.storage.from(PHOTO_BUCKET).upload(path, bytes, { contentType: body.photo.type || 'image/webp', cacheControl: '31536000', upsert: false });
+  const path = `uploads/${crypto.randomUUID()}.${picture.ext}`;
+  const { error } = await db.storage.from(PHOTO_BUCKET).upload(path, picture.bytes, { contentType: picture.type, cacheControl: '31536000', upsert: false });
   if (error) throw error;
   target.photo = path;
 }

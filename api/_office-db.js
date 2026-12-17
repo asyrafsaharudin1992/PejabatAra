@@ -114,6 +114,14 @@ export function workspaceHandler(resource) {
       const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
       const mapped = {};
       for (const [source, target] of Object.entries(fields)) if (body[source] !== undefined && source !== 'id') mapped[target] = body[source];
+      // A portal link opens in other people's browsers: only http(s) addresses are kept (a javascript: address would run script when clicked).
+      if (resource === 'portal' && mapped.url !== undefined) {
+        const raw = String(mapped.url).trim();
+        let safe = '';
+        try { const parsed = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw.replace(/^\/+/, '')}`); if (!/[\u0000-\u001f\s]/.test(raw) && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) safe = parsed.href; } catch { /* not a link */ }
+        if (!safe) return res.status(400).json({ error: 'Enter a link that starts with https:// or http://.' });
+        mapped.url = safe;
+      }
       if (mapped.due_date === '') mapped.due_date = null;
       if (mapped.deadline === '') mapped.deadline = null;
       const decode = (row) => Object.fromEntries(Object.entries(fields).map(([target, source]) => [target, row[source]]));
