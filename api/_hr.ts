@@ -2448,7 +2448,7 @@ export async function hrHandler(req: any, res: any) {
         if (!delta) { same++; continue; }
         if (slip.status !== 'locked') { draft++; continue; }   // a draft is worked out again when it is saved; use the Adjustments line there
         const others = lines.filter((line) => line?.source !== 'incentive');
-        const next = cleanAdjustments(amount > 0 ? [...others, { type: 'Incentive', amount, note: `${['January','February','March','April','May','June','July','August','September','October','November','December'][month - 1]} ${year} claims`, source: 'incentive' }] : others);
+        const next = cleanAdjustments(amount > 0 ? [...others, { type: 'Incentive', amount, note: 'Incentive', source: 'incentive' }] : others);
         const bump = (figures: any) => figures ? { ...figures, gross: money2(Number(figures.gross || 0) + delta), net: money2(Number(figures.net || 0) + delta), nonTaxable: money2(Number(figures.nonTaxable || 0) + delta) } : figures;
         // `incentiveAttached` remembers how much of the nett is incentive Finance paid on another day, so the month's salary bank file can leave it out.
         const result = { ...bump(slip.result), ...(slip.result?.recalculated ? { recalculated: bump(slip.result.recalculated) } : {}), incentiveAttached: amount };
