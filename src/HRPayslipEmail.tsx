@@ -26,7 +26,7 @@ async function slipPicture(slip: HRSlip) {
   document.body.appendChild(holder);
   const root = createRoot(holder);
   try {
-    flushSync(() => root.render(<HRPayslipSheet slip={slip} reveal={false} />));
+    flushSync(() => root.render(<HRPayslipSheet slip={slip} reveal />));
     await Promise.all([document.fonts.ready, ...Array.from(holder.querySelectorAll('img'), (image) => image.decode().catch(() => undefined))]);
     return (await pageToCanvas(holder)).toDataURL('image/jpeg', 0.9);
   } finally { root.unmount(); holder.remove(); }
@@ -49,8 +49,8 @@ export function HRPayslipEmail({ year, month, lines }: { key?: string; year: num
   const blocked = !status || !status.configured || status.hidden || !!progress;
   const send = async (line: Line, test: boolean) => {
     const view = await call(`action=payslip_view&employeeId=${line.id}&year=${year}&month=${month}`);
-    // A month worked out again goes as a second page of the same file.
-    const images = [await slipPicture(view.payslip), ...(view.recalculated ? [await slipPicture(view.recalculated)] : [])];
+    // One payslip only (the server already gives the worked-out figures for a month that was worked out again).
+    const images = [await slipPicture(view.payslip)];
     await call('action=payslip_email_send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ employeeId: line.id, year, month, images, test, again: !!status?.sent[line.id] }) });
   };
   const run = async (list: Line[], test: boolean) => {

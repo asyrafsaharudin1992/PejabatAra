@@ -2,7 +2,7 @@ import { appraisalCounts, appraisalStaffAction } from './_appraisal.js';
 import { joinYearEarned, resignationEarned } from '../src/lib/annualLeaveProration.js';
 import { hiddenPayslips, monthKey } from './_payslip-hidden.js';
 import { payslipHeld } from '../src/lib/payrollRun.js';
-import { PAYSLIP_STAFF, payslipSheet } from './_payslip-sheet.js';
+import { PAYSLIP_STAFF, finalPayslipSheet } from './_payslip-sheet.js';
 import { calendarAccessFor } from './_leave-calendar-access.js';
 import { individualPreviewAdmin } from './_individual-preview.js';
 import { careAction, careWaitingCount, isCooTitle } from './_care.js';
@@ -733,7 +733,7 @@ async function staffAction(req: any, res: any, action: string, body: any) {
     if (error) throw error;
     if (!data || payslipHeld(data.result)) throw fail(404, 'That payslip is not available.');
     // The same payslip HR previews. January to October 2026 (paid in Infotech) print the lines Infotech printed, kept on the slip.
-    return res.status(200).json({ payslip: await payslipSheet(db, me.id, data, me) });
+    return res.status(200).json({ payslip: await finalPayslipSheet(db, me.id, data, me) });
   }
 
   // The staff member's own photo (a link that works for an hour); nobody else's photo can be asked for here.

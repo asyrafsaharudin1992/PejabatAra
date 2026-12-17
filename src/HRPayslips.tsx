@@ -24,8 +24,8 @@ const OPTIONS = (() => { const out: { year: number; month: number }[] = []; for 
 
 // The payslip in the Infotech layout (A4), with a Print button. The IC, tax, SOCSO, EPF and bank numbers stay hidden until HR chooses to show them (and print as shown).
 function Preview({ slip: paid, again, status, infotech, onClose }: { slip: HRSlip; again: HRSlip | null; status: string; infotech: string; onClose: () => void }) {
-  // Payslip 1 is what was paid; payslip 2, where there is one, the month worked out again.
-  const [second, setSecond] = useState(false);
+  // Payslip 1 is what was paid; payslip 2, where there is one, the month worked out again (the one staff get). HR opens payslip 2 first.
+  const [second, setSecond] = useState(true);
   const slip = second && again ? again : paid;
   // January to October 2026 have two versions: the AraOffice layout (what the staff member sees) and the original Infotech payslip.
   const [version, setVersion] = useState<'infotech' | 'araoffice'>('araoffice');
@@ -71,7 +71,7 @@ export function HRPayslips({ onError }: { onError: (message: string) => void }) 
       if (!response.ok || result.error) throw new Error(result.error || 'Unable to open the payslip.');
       // The original Infotech payslip, when there is one for this month; without it only the AraOffice layout is shown.
       const original = await officeFetch(`${API}&action=payslip_infotech&employeeId=${line.id}&year=${year}&month=${month}`).then((reply) => reply.json()).catch(() => ({}));
-      setView({ slip: result.payslip, again: result.recalculated || null, status: result.status, infotech: original.pdf || '' });
+      setView({ slip: result.asPaid || result.payslip, again: result.asPaid ? result.payslip : null, status: result.status, infotech: original.pdf || '' });
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to open the payslip.'); }
     setOpening('');
   };

@@ -16,7 +16,7 @@ import { ADJUSTMENT_TYPES, calculatePayslip, hourlyRate, NO_INPUTS, payPeriod, p
 import { epcbFile, epfFormA, socsoFile } from '../src/lib/payrollFiles.js';
 import { fluFormHr, fluFormOpen } from './_staff-forms.js';
 import { pdfFormHrAction } from './_pdf-forms.js';
-import { PAYSLIP_STAFF, cleanAdjustments, payslipSheet, recalculatedSheet } from './_payslip-sheet.js';
+import { PAYSLIP_STAFF, cleanAdjustments, finalPayslipSheet, payslipSheet } from './_payslip-sheet.js';
 import { infotechSlip } from './_payslip-infotech.js';
 import { payslipEmailAction } from './_payslip-email.js';
 import { hiddenPayslips } from './_payslip-hidden.js';
@@ -2423,6 +2423,45 @@ export async function hrHandler(req: any, res: any) {
       return res.status(200).json({ saved: rows.length, locked: lock });
     }
 
+    // Incentive of a claim month (paid by Finance on the 16th of the next month) is recorded on the payslip of the claim month itself, as Infotech does, even
+    // when that month is locked: payslip 1, the worked-out-again figures (payslip 2) and the Incentive line in Salary adjustment. Only the gross and the nett
+    // go up by the change; KWSP, PERKESO, EIS and PCB stay (an incentive is not contributed or taxed). The bank file of the month is not touched: it was already paid.
+    if (req.method === 'POST' && action === 'payroll_incentive_attach') {
+      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+      const claimMonth = text(body.claimMonth, 7);
+      if (!/^\d{4}-\d{2}$/.test(claimMonth) || claimMonth < '2026-11') throw fail(400, 'Choose a claim month from November 2026.');
+      const year = Number(claimMonth.slice(0, 4)), month = Number(claimMonth.slice(5));
+      const { data: paid, error: paidError } = await db.from('hr_incentive_pay').select('employee_id,amount').eq('claim_month', claimMonth);
+      if (paidError) throw fail(400, 'Incentive pay is not set up yet.');
+      const money2 = (value: number) => Math.round(value * 100) / 100;
+      const paidOf = new Map<string, number>((paid || []).map((row: any) => [row.employee_id, money2(Number(row.amount) || 0)]));
+      const { data: slips, error: slipError } = await db.from('hr_payslips').select('employee_id,status,inputs,result').eq('year', year).eq('month', month).limit(1000);
+      if (slipError) throw slipError;
+      const now = new Date().toISOString(), audit: any[] = [];
+      let changed = 0, same = 0, draft = 0;
+      for (const slip of slips || []) {
+        if (slip.result?.source === 'Infotech') continue;   // slips brought over from Infotech already carry their own incentive line
+        const lines: any[] = Array.isArray(slip.inputs?.adjustments) ? slip.inputs.adjustments : [];
+        const old = money2(lines.filter((line) => line?.source === 'incentive').reduce((sum, line) => sum + (Number(line.amount) || 0), 0));
+        const amount = paidOf.get(slip.employee_id) || 0;
+        const delta = money2(amount - old);
+        if (!delta) { same++; continue; }
+        if (slip.status !== 'locked') { draft++; continue; }   // a draft is worked out again when it is saved; use the Adjustments line there
+        const others = lines.filter((line) => line?.source !== 'incentive');
+        const next = cleanAdjustments(amount > 0 ? [...others, { type: 'Incentive', amount, note: `${['January','February','March','April','May','June','July','August','September','October','November','December'][month - 1]} ${year} claims`, source: 'incentive' }] : others);
+        const bump = (figures: any) => figures ? { ...figures, gross: money2(Number(figures.gross || 0) + delta), net: money2(Number(figures.net || 0) + delta), nonTaxable: money2(Number(figures.nonTaxable || 0) + delta) } : figures;
+        // `incentiveAttached` remembers how much of the nett is incentive Finance paid on another day, so the month's salary bank file can leave it out.
+        const result = { ...bump(slip.result), ...(slip.result?.recalculated ? { recalculated: bump(slip.result.recalculated) } : {}), incentiveAttached: amount };
+        const { error } = await db.from('hr_payslips').update({ inputs: { ...slip.inputs, adjustments: next }, result, updated_at: now }).eq('employee_id', slip.employee_id).eq('year', year).eq('month', month).eq('status', 'locked');
+        if (error) throw error;
+        audit.push({ employee_id: slip.employee_id, action: 'update', changes: { payroll_incentive_attached: [`RM ${old.toFixed(2)}`, `RM ${amount.toFixed(2)}`], month: `${MONTHS[month - 1].toUpperCase()} ${year}`, by: text((user as any)?.email, 120) }, changed_by: user.id });
+        changed++;
+      }
+      if (audit.length) await db.from('hr_audit').insert(audit).then(() => null, () => null);
+      const noSlip = [...paidOf.keys()].filter((id) => !(slips || []).some((slip: any) => slip.employee_id === id)).length;
+      return res.status(200).json({ changed, same, draft, noSlip, month, year });
+    }
+
     // Unlock a month run in AraOffice (from November 2026), for a mistake found after locking. A reason is needed and every change is audited. Months brought over from
     // Infotech cannot be unlocked, and a month cannot be unlocked while a later month is still locked (its PCB feeds the later one).
     if (req.method === 'POST' && action === 'payroll_unlock') {
@@ -2509,7 +2548,7 @@ export async function hrHandler(req: any, res: any) {
       ]);
       if (error) throw error;
       if (!slip || !me) throw fail(404, 'That payslip is not available.');
-      return res.status(200).json({ status: slip.status, payslip: await payslipSheet(db, id, slip, me), recalculated: await recalculatedSheet(db, id, slip, me) });
+      return res.status(200).json({ status: slip.status, payslip: await finalPayslipSheet(db, id, slip, me), asPaid: slip.result?.recalculated ? await payslipSheet(db, id, slip, me) : null });   // `payslip` is the one staff and the emails get; `asPaid` is only for HR's Payslip 1 / 2 choice
     }
 
     // Maybank2U bulk payment file for one company's pay of a month, in the layout Infotech produces (checked against the October file).
@@ -2531,7 +2570,7 @@ export async function hrHandler(req: any, res: any) {
       if (only && !paying.length) throw fail(400, 'Lock the final pay first.');
       // slip=2 makes the file at the worked-out-again figures (November 2026); the default is what was paid.
       const again = text(req.query.slip, 1) === '2';
-      const made = await buildMaybank(db, paying.map((row: any) => ({ employee_id: row.employee_id, net: Number((again ? slipFigures(row.result) : row.result)?.net || 0) })), company, valueDate);
+      const made = await buildMaybank(db, paying.map((row: any) => ({ employee_id: row.employee_id, net: Math.max(0, Math.round((Number((again ? slipFigures(row.result) : row.result)?.net || 0) - (incentiveRun ? 0 : Number(row.result?.incentiveAttached || 0))) * 100) / 100) })), company, valueDate);
       if (only && !made.count) throw fail(400, made.problems.join('; ') || 'This staff member is not in that company.');
       return res.status(200).json({ file: `${incentiveRun ? 'MaybankInc' : only ? 'MaybankFinal' : 'MaybankSal'}_${company}_${year}-${String(month).padStart(2, '0')}${only ? `_${valueDate.slice(8, 10)}` : ''}.csv`, csv: made.csv, count: made.count, total: made.total, problems: made.problems, finalPaid: only ? 0 : (slips || []).length - paying.length });
     }

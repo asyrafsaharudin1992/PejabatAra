@@ -84,3 +84,9 @@ export async function recalculatedSheet(db: any, id: string, slip: any, me: any)
   const paid = Number(slip.result.net) || 0, correct = Number(again.net) || 0;
   return { ...sheet, recalculation: { paidNet: paid, correctNet: correct, difference: Math.round((paid - correct) * 100) / 100 } };
 }
+
+// The one payslip a person sees: a month worked out again (November 2026) shows the worked-out figures, a plain payslip as it is. No "as paid" page and no reference boxes.
+export async function finalPayslipSheet(db: any, id: string, slip: any, me: any) {
+  if (!slip.result?.recalculated) return payslipSheet(db, id, slip, me);
+  return payslipSheet(db, id, { ...slip, result: { ...slip.result, ...slip.result.recalculated, recalculated: undefined } }, me);
+}

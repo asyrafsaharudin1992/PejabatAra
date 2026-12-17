@@ -57,31 +57,17 @@ export function HRPayrollAdjustments({ onError }: { onError: (message: string) =
   const shownPast = (pastItems || []).filter((item) => (!company || item.company === company) && (!pastMonth || String(item.month) === pastMonth));
   const claimStatus = (item: Claim) => item.confirmed ? 'paid' : item.received ? 'waiting' : 'not received';
   const shownClaims = (claims || []).filter((item) => (!company || item.company === company) && (!status || claimStatus(item) === status));
-  // Sync: the incentives already marked as paid for last month's claims are put in this month's pay as one Incentive line each (replacing the line made by an earlier sync).
+  // Sync: the incentives marked as paid for last month's claims are recorded on the payslip of that claim month (even when it is locked): payslip 1, the worked-out-again
+  // figures and its Incentive line here. Nothing is put in the month chosen above, because Finance pays the incentive directly.
   const sync = async () => {
     setBusy('sync'); setNote('');
     try {
       const from = claimMonthOf(year, month);
-      const items = await loadClaims(from); if (!items) { setBusy(''); return; }
-      const paid = new Map(items.filter((item) => item.linked && item.confirmed && item.employeeId && (item.confirmedAmount ?? 0) > 0).map((item) => [item.employeeId, item.confirmedAmount as number]));
-      const work: { employeeId: string; inputs: PayInputs }[] = [];
-      let added = 0, removed = 0, locked = 0;
-      for (const person of staff || []) {
-        const current = (lines[person.id] || []).map((item) => ({ ...item }));
-        const others = current.filter((item) => item.source !== 'incentive');
-        const amount = paid.get(person.id) || 0;
-        const next = amount > 0 ? [...others, { type: 'Incentive', amount, note: `${claimLabel(from)} claims`, source: 'incentive' as const }] : others;
-        if (JSON.stringify(next) === JSON.stringify(current)) continue;
-        if (person.payslip?.status === 'locked') { locked++; continue; }
-        if (amount > 0) added++; else removed++;
-        work.push({ employeeId: person.id, inputs: { ...NO_INPUTS, ...(person.payslip?.inputs || {}), adjustments: next } });
-      }
-      if (work.length) {
-        const response = await officeFetch(`${API}&action=payroll_save`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ year, month, lock: false, items: work }) });
-        const data = await response.json();
-        if (!response.ok || data.error) throw new Error(data.error || 'Unable to sync.');
-      }
-      setNote(work.length || locked ? `Synced with the ${claimLabel(from)} incentives: ${added} added or changed, ${removed} removed${locked ? `, ${locked} skipped because their payslip is locked` : ''}. Only incentives marked as paid are included.` : `Already in step with the ${claimLabel(from)} incentives (${paid.size} marked as paid).`);
+      if (from < '2026-11') { setNote('Incentives before November 2026 are already on the payslips brought over from Infotech.'); setBusy(''); return; }
+      const response = await officeFetch(`${API}&action=payroll_incentive_attach`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ claimMonth: from }) });
+      const data = await response.json();
+      if (!response.ok || data.error) throw new Error(data.error || 'Unable to sync.');
+      setNote(data.changed ? `${claimLabel(from)} incentives recorded on ${data.changed} payslip(s) of ${claimLabel(from)}${data.draft ? `; ${data.draft} draft payslip(s) not changed` : ''}${data.noSlip ? `; ${data.noSlip} paid staff have no payslip that month` : ''}. See them under ${MONTHS[Number(from.slice(5)) - 1]} ${from.slice(0, 4)}.` : `Already in step with the ${claimLabel(from)} incentives${data.draft ? ` (${data.draft} draft payslip(s) not changed)` : ''}.`);
       await load();
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to sync.'); }
     setBusy('');
@@ -106,7 +92,7 @@ export function HRPayrollAdjustments({ onError }: { onError: (message: string) =
     <div className="flex flex-wrap items-end gap-3">
       <div className="min-w-[220px] flex-1"><h2 className="text-lg font-semibold">Adjustments</h2><p className="text-sm text-slate-500">Extra lines for one person in a month: advance, director fee, incentive, bonus or back pay. Use + to add to the pay and - to take off. They appear on the payslip and in Pay run. Back pay is contributed (KWSP, PERKESO, EIS) like salary; use Net correction for a nett difference whose contributions were already filed.</p></div>
       <label className="text-xs font-bold text-slate-600">Month<select aria-label="Month" value={month} onChange={(event) => setMonth(Number(event.target.value))} className={`${field} mt-1 block h-10`}>{MONTHS.map((name, index) => index + 1 >= 11 || index + 1 === month ? <option key={name} value={index + 1}>{name} {year}</option> : null)}</select></label>
-      <button type="button" disabled={busy === 'sync' || !staff?.length} onClick={() => void sync()} title="Puts the incentives marked as paid for last month's claims into this month's pay" className="h-10 rounded-xl bg-[#0b587b] px-4 text-sm font-bold text-white disabled:opacity-50">{busy === 'sync' ? 'Syncing…' : 'Sync with incentives'}</button>
+      <button type="button" disabled={busy === 'sync' || !staff?.length} onClick={() => void sync()} title="Records the incentives marked as paid for last month's claims on last month's payslips (also when locked)" className="h-10 rounded-xl bg-[#0b587b] px-4 text-sm font-bold text-white disabled:opacity-50">{busy === 'sync' ? 'Syncing…' : 'Sync with incentives'}</button>
       <button type="button" onClick={() => setViewing(!viewing)} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b]">{viewing ? 'Hide incentives' : 'View incentives'}</button>
       <input aria-label="Search staff" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or code" className={`${field} h-10 w-56`} />
     </div>
