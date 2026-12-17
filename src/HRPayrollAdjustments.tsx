@@ -15,7 +15,8 @@ const field = 'h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm';
 const fmt = (value: number) => value.toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 type Claim = { employeeId: string; code: string; name: string; company: string; linked: boolean; received: boolean; procedures: number; amount: number; confirmed: boolean; confirmedAmount: number | null };
-const claimMonthOf = (year: number, month: number) => month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
+// The incentive of a month is that month's incentive, even though Finance pays it on the 16th of the next one: the month chosen is the claim month.
+const claimMonthOf = (year: number, month: number) => `${year}-${String(month).padStart(2, '0')}`;
 const claimLabel = (value: string) => `${MONTHS[Number(value.slice(5)) - 1]} ${value.slice(0, 4)}`;
 
 export function HRPayrollAdjustments({ onError }: { onError: (message: string) => void }) {
@@ -57,7 +58,7 @@ export function HRPayrollAdjustments({ onError }: { onError: (message: string) =
   const shownPast = (pastItems || []).filter((item) => (!company || item.company === company) && (!pastMonth || String(item.month) === pastMonth));
   const claimStatus = (item: Claim) => item.confirmed ? 'paid' : item.received ? 'waiting' : 'not received';
   const shownClaims = (claims || []).filter((item) => (!company || item.company === company) && (!status || claimStatus(item) === status));
-  // Sync: the incentives marked as paid for last month's claims are recorded on the payslip of that claim month (even when it is locked): payslip 1, the worked-out-again
+  // Sync: the incentives marked as paid for the chosen month's claims are recorded on the payslip of that claim month (even when it is locked): payslip 1, the worked-out-again
   // figures and its Incentive line here. Nothing is put in the month chosen above, because Finance pays the incentive directly.
   const sync = async () => {
     setBusy('sync'); setNote('');
@@ -92,7 +93,7 @@ export function HRPayrollAdjustments({ onError }: { onError: (message: string) =
     <div className="flex flex-wrap items-end gap-3">
       <div className="min-w-[220px] flex-1"><h2 className="text-lg font-semibold">Adjustments</h2><p className="text-sm text-slate-500">Extra lines for one person in a month: advance, director fee, incentive, bonus or back pay. Use + to add to the pay and - to take off. They appear on the payslip and in Pay run. Back pay is contributed (KWSP, PERKESO, EIS) like salary; use Net correction for a nett difference whose contributions were already filed.</p></div>
       <label className="text-xs font-bold text-slate-600">Month<select aria-label="Month" value={month} onChange={(event) => setMonth(Number(event.target.value))} className={`${field} mt-1 block h-10`}>{MONTHS.map((name, index) => index + 1 >= 11 || index + 1 === month ? <option key={name} value={index + 1}>{name} {year}</option> : null)}</select></label>
-      <button type="button" disabled={busy === 'sync' || !staff?.length} onClick={() => void sync()} title="Records the incentives marked as paid for last month's claims on last month's payslips (also when locked)" className="h-10 rounded-xl bg-[#0b587b] px-4 text-sm font-bold text-white disabled:opacity-50">{busy === 'sync' ? 'Syncing…' : 'Sync with incentives'}</button>
+      <button type="button" disabled={busy === 'sync' || !staff?.length} onClick={() => void sync()} title="Records the incentives marked as paid for the chosen month's claims on that month's payslips (also when locked)" className="h-10 rounded-xl bg-[#0b587b] px-4 text-sm font-bold text-white disabled:opacity-50">{busy === 'sync' ? 'Syncing…' : 'Sync with incentives'}</button>
       <button type="button" onClick={() => setViewing(!viewing)} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b]">{viewing ? 'Hide incentives' : 'View incentives'}</button>
       <input aria-label="Search staff" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or code" className={`${field} h-10 w-56`} />
     </div>
