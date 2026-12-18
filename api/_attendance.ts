@@ -793,7 +793,8 @@ export async function attendanceStaffAction(req: any, res: any, db: any, staff: 
   }
   // Create, or edit a draft: the staff member asks for a corrected clock and/or OT hours for a day, as in Infotech's Attendance / OT Request.
   if (req.method === 'POST' && (action === 'attendance_request_create' || action === 'attendance_request_update')) {
-    const date = isDate(body.date) ? String(body.date) : '', inTime = body.inTime ? String(body.inTime) : '', outTime = body.outTime ? String(body.outTime) : '', reason = text(body.reason, 300), remarks = text(body.remarks, 500);
+    const date = isDate(body.date) ? String(body.date) : '', reason = text(body.reason, 300), remarks = text(body.remarks, 500);
+    let inTime = body.inTime ? String(body.inTime) : '', outTime = body.outTime ? String(body.outTime) : '';
     const otText = body.otTime ? String(body.otTime) : '';
     if (otText && !isTime(otText)) throw fail(400, 'Enter the OT hours as hh:mm.');
     const otRaw = otText ? Number(otText.slice(0, 2)) * 60 + Number(otText.slice(3, 5)) : 0;
@@ -824,6 +825,12 @@ export async function attendanceStaffAction(req: any, res: any, db: any, staff: 
     if (otMinutes > 0) {
       const clock = await clockOtFor(db, me, date, rules);
       if (clock.hasClocks && otMinutes > clock.counted) throw fail(400, clock.counted >= policy.minMinutes ? `Your clocks and roster show ${hoursMinutesText(clock.counted)} of OT on that date. Apply for ${hoursMinutesText(clock.counted)} or less.` : 'Your clocks and roster show less than 1 hour of OT on that date. If a clock is missing, send a Forgot to clock request first.');
+    }
+    // An OT request carries the clocks recorded that day: a recorded time cannot be typed over. Only a time with no clock behind it stays as typed.
+    if (!isMissedClock(reason)) {
+      const day = ((await buildDays(db, [me], date, date, rules)).get(me.id) || [])[0];
+      if (day?.inAt) inTime = hhmm(Date.parse(day.inAt));
+      if (day?.outAt) outTime = hhmm(Date.parse(day.outAt));
     }
     const supervisor = [me.leave_approver_id, me.final_approver_id].find((id: string | null) => id && id !== me.id) || null;
     const waiting = await db.from('hr_attendance_requests').select('id,reason').eq('employee_id', me.id).eq('work_date', date).in('status', ['pending', 'supervisor_approved']).limit(1);
@@ -886,6 +893,20 @@ export async function attendanceStaffAction(req: any, res: any, db: any, staff: 
     // A request a supervisor has approved is waiting for HR: an HR officer confirms it here (OT at the chosen rate, or the forgotten clock).
     if (waiting.status === 'supervisor_approved' && isHr) await hrDecide(db, id, String(body.decision), text(body.note, 300), me.full_name, Number(body.rate) || 1.5, body.minutes);
     else await supervisorDecide(db, id, String(body.decision), text(body.note, 300), me.full_name, me.id);
+    return res.status(200).json({ success: true });
+  }
+  // An HR officer changes the remarks of an OT request that is waiting for HR (also available from the phone). Only while the pay month of that date is still open.
+  if (req.method === 'POST' && action === 'attendance_request_set_remarks') {
+    if (!isHr) throw fail(403, 'Only HR can change the remarks.');
+    const request = await readRequest(db, text(body.id, 60));
+    if (request.employee_id === me.id) throw fail(403, 'You cannot change your own request.');
+    if (isMissedClock(String(request.reason || ''))) throw fail(400, 'This is for OT requests, not missed clocks.');
+    if (!['pending', 'supervisor_approved', 'approved'].includes(String(request.status))) throw fail(409, 'Only an OT request that is waiting or approved can be changed.');
+    await assertPayrollOpen(db, request.employee_id, String(request.work_date));
+    const remarks = text(body.remarks, 500);
+    const { error } = await db.from('hr_attendance_requests').update({ remarks }).eq('id', request.id);
+    if (error) throw error;
+    await db.from('hr_audit').insert({ employee_id: request.employee_id, action: 'update', changes: { attendance_request_remarks: [String(request.work_date), `${request.remarks || ''} -> ${remarks} (by ${me.full_name})`] }, changed_by: null });
     return res.status(200).json({ success: true });
   }
   throw fail(404, 'Unknown attendance action.');
@@ -1173,6 +1194,20 @@ export async function attendanceHrAction(req: any, res: any, db: any, action: st
     return res.status(200).json({ success: true });
   }
   // HR changes the hours of an OT request that is already approved. Only while that pay month is not locked. The hours are paid in full (no rest hour taken off), as with the HR override.
+  // HR changes the remarks of an OT request (staff see them on their phone). Only while the pay month of that date is still open.
+  if (req.method === 'POST' && action === 'attendance_request_set_remarks') {
+    const id = text(body.id, 80), remarks = text(body.remarks, 500);
+    const request = await readRequest(db, id);
+    if (isMissedClock(String(request.reason || ''))) throw fail(400, 'This is for OT requests, not missed clocks.');
+    if (!['pending', 'supervisor_approved', 'approved'].includes(String(request.status))) throw fail(409, 'Only an OT request that is waiting or approved can be changed.');
+    if (only && !only.has(request.employee_id)) throw fail(403, 'This staff member is not in your team.');
+    await assertPayrollOpen(db, request.employee_id, String(request.work_date));
+    const { error } = await db.from('hr_attendance_requests').update({ remarks }).eq('id', id);
+    if (error) throw error;
+    if (userId) await db.from('hr_audit').insert({ employee_id: request.employee_id, action: 'update', changes: { attendance_request_remarks: [String(request.work_date), `${request.remarks || ''} -> ${remarks}`] }, changed_by: userId });
+    return res.status(200).json({ success: true });
+  }
+
   if (req.method === 'POST' && action === 'attendance_request_edit_hours') {
     const id = text(body.id, 80), hours = Number(body.hours), reason = text(body.reason, 200);
     if (!Number.isInteger(hours) || hours < 1 || hours > 16) throw fail(400, 'Enter whole hours from 1 to 16.');
