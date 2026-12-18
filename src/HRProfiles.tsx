@@ -88,6 +88,7 @@ export function HRProfiles({ onError, pendingRequests = 0, onPendingChange = () 
   const [company, setCompany] = useState('');
   const [status, setStatus] = useState('Active');
   const [bulk, setBulk] = useState<'' | 'supervisor' | 'backup' | 'final'>('');
+  const [swap, setSwap] = useState<{ level: 'supervisor' | 'backup' | 'final'; from: string; to: string } | null>(null);
   const [sort, setSort] = useState<{ key: keyof Summary; dir: 1 | -1 }>({ key: 'employeeCode', dir: 1 });
   const [importNotice, setImportNotice] = useState('');
   // What an import would fill, shown for HR to confirm; nothing is saved until then.
@@ -194,8 +195,32 @@ export function HRProfiles({ onError, pendingRequests = 0, onPendingChange = () 
       <label className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b] hover:bg-slate-50 max-sm:hidden" title="Fill blank profile details from files read off Infotech"><Upload className="h-4 w-4" />Import from Infotech<input type="file" accept=".json,application/json" multiple onChange={(event) => void importFromInfotech(event)} className="hidden" /></label>
       <select value={bulk} onChange={(event) => setBulk(event.target.value as typeof bulk)} aria-label="Set for all staff shown" className="max-sm:hidden h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Set for all shown…</option><option value="supervisor">Leave supervisor</option><option value="backup">Backup leave officer</option><option value="final">Final approver</option></select>
       {bulk && <select value="" onChange={(event) => { const target = event.target.value; if (!target || !shown.length) return; const who = shown.filter((row) => row.id !== target); if (window.confirm(`Make ${approverName(target)} the ${bulk === 'supervisor' ? 'leave supervisor' : bulk === 'backup' ? 'backup leave officer' : 'final approver'} of the ${who.length} staff shown?`)) { void assignApprover(who.map((row) => row.id || ''), target, bulk); setBulk(''); } }} aria-label="Choose who to set for all staff shown" className="max-sm:hidden h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Choose who…</option>{approvers.map((person) => <option key={person.id} value={person.id}>{person.fullName}</option>)}</select>}
+      <button type="button" onClick={() => setSwap(swap ? null : { level: 'supervisor', from: '', to: '' })} aria-expanded={Boolean(swap)} className="max-sm:hidden h-11 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b] hover:bg-slate-50">Replace approver…</button>
       <span className="ml-auto text-xs text-slate-400">{employees ? `${shown.length} of ${employees.length}` : 'Loading…'}</span>
     </section>}
+    {swap && !notSetUp && (() => {
+      const key = swap.level === 'final' ? 'finalApproverId' : swap.level === 'backup' ? 'leaveBackupApproverId' : 'leaveApproverId';
+      const roleName = swap.level === 'supervisor' ? 'leave supervisor' : swap.level === 'backup' ? 'backup leave officer' : 'final approver';
+      const holders = [...new Map<string, string>((employees || []).filter((row) => row[key]).map((row) => [row[key] as string, approverName(row[key])] as [string, string])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+      const affected = swap.from && swap.to ? (employees || []).filter((row) => row[key] === swap.from && row.id !== swap.to) : [];
+      const own = swap.from && swap.to ? (employees || []).filter((row) => row[key] === swap.from && row.id === swap.to) : [];
+      const label = (row: Summary) => `${row.employeeCode} ${row.fullName.split(' ').slice(0, 3).join(' ')}${row.status === 'Active' ? '' : ' (inactive)'}`;
+      return <section className={`${card} space-y-3 max-sm:hidden`} aria-label="Replace approver">
+        <h3 className="font-semibold text-[#14233b]">Replace approver</h3>
+        <p className="text-sm text-slate-500">Everyone who now has the first person as their approver gets the second person instead. Nothing changes until you press Replace.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <select value={swap.level} onChange={(event) => setSwap({ level: event.target.value as typeof swap.level, from: '', to: swap.to })} aria-label="Which approver" className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="supervisor">Leave supervisor</option><option value="backup">Backup leave officer</option><option value="final">Final approver</option></select>
+          <select value={swap.from} onChange={(event) => setSwap({ ...swap, from: event.target.value })} aria-label="Replace this person" className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Replace…</option>{holders.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
+          <span className="text-sm text-slate-500">with</span>
+          <select value={swap.to} onChange={(event) => setSwap({ ...swap, to: event.target.value })} aria-label="With this person" className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">With…</option>{approvers.filter((person) => person.id !== swap.from).map((person) => <option key={person.id} value={person.id}>{person.fullName}</option>)}</select>
+        </div>
+        {swap.from && swap.to && <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+          {affected.length ? <><p className="font-semibold">{approverName(swap.to)} becomes the {roleName} of {affected.length} staff instead of {approverName(swap.from)}:</p><p className="mt-1 text-slate-600">{affected.map(label).join(', ')}</p></> : <p>No one has {approverName(swap.from)} as {roleName}.</p>}
+          {own.length > 0 && <p className="mt-2 text-amber-700">{label(own[0])} stays with {approverName(swap.from)}: a person cannot approve their own leave.</p>}
+        </div>}
+        <div className="flex gap-2"><button type="button" disabled={!affected.length} onClick={() => { void assignApprover(affected.map((row) => row.id || ''), swap.to, swap.level); setSwap(null); }} className="h-11 rounded-xl bg-[#0b587b] px-5 text-sm font-semibold text-white disabled:opacity-40">Replace{affected.length ? ` for ${affected.length} staff` : ''}</button><button type="button" onClick={() => setSwap(null)} className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-sm font-semibold text-slate-600">Cancel</button></div>
+      </section>;
+    })()}
     {employees && !employees.length && !notSetUp && <p className={`${card} text-sm text-slate-500`}>No staff profiles yet. Press Add staff, or import them from Infotech.</p>}
     {employees && employees.length > 0 && !notSetUp && <section className="overflow-hidden rounded-[24px] bg-white shadow-[0_12px_35px_rgba(20,35,59,0.08)]">
       <ul className="divide-y divide-slate-100 sm:hidden" aria-label="Staff">

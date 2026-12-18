@@ -3,7 +3,7 @@ export const CERT_W = 2340, CERT_H = 1654;
 const FONT = '-apple-system, "Segoe UI", Roboto, sans-serif';
 const SERIF = 'Georgia, "Times New Roman", serif';
 export const MALAY_MONTHS = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
-export type CertInput = { name: string; branch: string; month: string; signer: string; signerTitle: string; signature: (CanvasImageSource & { width: number; height: number }) | null; logo: (CanvasImageSource & { width: number; height: number }) | null };
+export type CertInput = { name: string; nameSize?: number | null; branch: string; month: string; signer: string; signerTitle: string; signature: (CanvasImageSource & { width: number; height: number }) | null; logo: (CanvasImageSource & { width: number; height: number }) | null };
 
 function star(g: CanvasRenderingContext2D, x: number, y: number, outer: number, inner: number, points: number, color: string | CanvasGradient) {
   g.fillStyle = color; g.beginPath();
@@ -91,8 +91,9 @@ export function drawCertificate(canvas: HTMLCanvasElement, input: CertInput) {
   const cx = 770; g.textAlign = 'center';
   g.fillStyle = darkGold; g.font = `700 19px ${FONT}`; spaced(g, 'JUTAAN TERIMA KASIH DIUCAPKAN KEPADA', cx, 318, 3.5, 'center');
   const name = (input.name.trim() || 'NAMA STAF').toUpperCase();
+  // The name shrinks by itself to fit; HR can also choose the size by hand (for a very long name).
   let size = 54; const fit = () => { g.font = `700 ${size}px ${SERIF}`; return g.measureText(name).width <= 680; };
-  while (size > 30 && !fit()) size -= 2;
+  if (input.nameSize && input.nameSize >= 16 && input.nameSize <= 60) { size = input.nameSize; g.font = `700 ${size}px ${SERIF}`; } else while (size > 30 && !fit()) size -= 2;
   g.save(); g.shadowColor = 'rgba(20,35,59,0.18)'; g.shadowBlur = 6; g.shadowOffsetY = 2; g.fillStyle = navy; g.textAlign = 'center'; g.fillText(name, cx, 392); g.restore();
   g.fillStyle = gold; g.fillRect(cx - 190, 417, 160, 2.5); g.fillRect(cx + 30, 417, 160, 2.5); star(g, cx, 418, 10, 4, 4, '#d9981f');
   const [year, month] = input.month.split('-').map(Number), monthName = MALAY_MONTHS[(month || 1) - 1] || '';

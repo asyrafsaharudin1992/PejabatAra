@@ -77,6 +77,7 @@ function CertificateMaker({ people, logo, onError }: { people: Person[] | null; 
   const [personId, setPersonId] = useState('');
   const [name, setName] = useState('');
   const [branch, setBranch] = useState('');
+  const [nameSize, setNameSize] = useState<number | null>(null);
   const [month, setMonth] = useState(currentMonth());
   const [signer, setSigner] = useState('Dr. Ahmad Syafiq bin So’ib');
   const [signerTitle, setSignerTitle] = useState('Ketua Pegawai Sumber Manusia\nHSO Healthcare Sdn Bhd (1449939-U)');
@@ -85,7 +86,7 @@ function CertificateMaker({ people, logo, onError }: { people: Person[] | null; 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => { if (canvas.current) drawCertificate(canvas.current, { name, branch, month, signer, signerTitle, signature, logo }); }, [name, branch, month, signer, signerTitle, signature, logo]);
+  useEffect(() => { if (canvas.current) drawCertificate(canvas.current, { name, nameSize, branch, month, signer, signerTitle, signature, logo }); }, [name, nameSize, branch, month, signer, signerTitle, signature, logo]);
   useEffect(() => { call('action=sotm_signature').then((result) => result.signature ? loadImage(result.signature) : null).then((image) => { if (image) setSignature(image); }).catch(() => undefined); }, []);
   // The signature picture is cleaned before it is kept: the light background becomes see-through, the ink goes dark blue, at most 600 pixels wide.
   const pickSignature = (event: ChangeEvent<HTMLInputElement>) => {
@@ -138,6 +139,9 @@ function CertificateMaker({ people, logo, onError }: { people: Person[] | null; 
       <label className={label}>Staff<select value={personId} onChange={(event) => choose(event.target.value)} className={`${field} mt-1`}><option value="">{people === null ? 'Loading…' : 'Choose staff'}</option>{(people || []).map((person) => <option key={person.id} value={person.id}>{titleCase(person.fullName)}</option>)}</select></label>
       <label className={label}>Month<input type="month" value={month} onChange={(event) => setMonth(event.target.value || currentMonth())} className={`${field} mt-1`} /></label>
       <label className={label}>Name on certificate<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} className={`${field} mt-1`} /></label>
+      <div className={label}>Name size
+        <div className="mt-1 flex items-center gap-3"><input type="range" min={16} max={54} step={1} value={nameSize ?? 54} onChange={(event) => setNameSize(Number(event.target.value))} aria-label="Name size on certificate" className="min-w-0 flex-1" /><span className="w-16 text-right text-sm tabular-nums text-slate-600">{nameSize ? `${nameSize} pt` : 'Auto'}</span><button type="button" onClick={() => setNameSize(null)} disabled={nameSize === null} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-[#0b587b] disabled:opacity-40">Auto</button></div>
+        <p className="mt-1 text-xs font-normal text-slate-500">Auto makes a long name fit. Slide to the left to make the name smaller.</p></div>
       <label className={label}>Branch<input value={branch} maxLength={40} onChange={(event) => setBranch(event.target.value)} className={`${field} mt-1`} /></label>
       <label className={label}>Signed by<input value={signer} maxLength={80} onChange={(event) => setSigner(event.target.value)} className={`${field} mt-1`} /></label>
       <label className={label}>Position (one line each)<textarea value={signerTitle} maxLength={120} rows={2} onChange={(event) => setSignerTitle(event.target.value)} className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm" /></label>
