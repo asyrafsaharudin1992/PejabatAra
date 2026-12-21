@@ -603,9 +603,9 @@ export async function leaveAction(req: any, res: any, db: any, staff: { id: stri
     let days = Number(request.days);
     if (approve && body.days !== undefined) { days = Number(body.days); if (!(days > 0 && days <= 90 && Number.isInteger(days * 2))) throw fail(400, 'Days must be a number such as 1, 1.5 or 2.'); }
     const now = new Date().toISOString(), note = text(body.note, 300);
-    // A supervisor's approval passes the request on to the final approver when there is one; every other
-    // decision (a rejection, or the final approval) closes it.
-    const passOn = approve && (stage === 'supervisor' || stage === 'backup') && !!request.final_approver_id;
+    // A supervisor's approval passes the request on to the final approver when that is someone else; every other
+    // decision (a rejection, the final approval, or an approval by someone who is also the final approver) closes it.
+    const passOn = approve && (stage === 'supervisor' || stage === 'backup') && !!request.final_approver_id && request.final_approver_id !== me.id;
     const status = !approve ? 'rejected' : passOn ? 'supervisor_approved' : 'approved';
     const patch: Record<string, unknown> = { status, days };
     if (stage === 'supervisor' || stage === 'backup') Object.assign(patch, { supervisor_decided_by: me.id, supervisor_decided_at: now, supervisor_note: note });

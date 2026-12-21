@@ -871,16 +871,21 @@ export async function attendanceStaffAction(req: any, res: any, db: any, staff: 
     if (cancelError) throw cancelError;
     return res.status(200).json({ success: true });
   }
-  // HR officers decide in their Individual Sign In too: the requests a supervisor has approved (waiting for HR) are listed after the ones waiting for their own approval.
-  const isHr = /\bHR\b|HUMAN RESOURCE|CHRO/i.test(String(me.designation || ''));
+  // On the phone a request goes to the first approver, then the second approver (`final_approver_id` in the staff profile), whatever their job titles. The second approval
+  // is the last one (it adds the clocks and the OT). HR can still decide any waiting request in Office HR.
+  const finalApproverOf = async (employeeId: string): Promise<string> => { const { data, error } = await db.from('hr_employees').select('final_approver_id').eq('id', employeeId).maybeSingle(); if (error) throw error; return String(data?.final_approver_id || ''); };
   if (req.method === 'GET' && action === 'attendance_request_approvals') {
-    const [{ data: mineRows, error: listError }, hrRows] = await Promise.all([
+    const { data: finalFor, error: finalError } = await db.from('hr_employees').select('id').eq('final_approver_id', me.id).neq('id', me.id).limit(500);
+    if (finalError) throw finalError;
+    const [{ data: mineRows, error: listError }, finalRows] = await Promise.all([
       db.from('hr_attendance_requests').select('*').eq('approver_id', me.id).eq('status', 'pending').order('created_at').limit(50),
-      isHr ? db.from('hr_attendance_requests').select('*').eq('status', 'supervisor_approved').neq('employee_id', me.id).order('created_at').limit(50) : Promise.resolve({ data: [], error: null }),
+      finalFor?.length ? db.from('hr_attendance_requests').select('*').eq('status', 'supervisor_approved').in('employee_id', finalFor.map((p: any) => p.id)).order('created_at').limit(50) : Promise.resolve({ data: [], error: null }),
     ]);
-    if (listError || hrRows.error) throw listError || hrRows.error;
+    if (listError || finalRows.error) throw listError || finalRows.error;
     const seen = new Set<string>();
-    const rows = [...(mineRows || []).map((row: any) => ({ row, stage: 'supervisor' })), ...(hrRows.data || []).map((row: any) => ({ row, stage: 'hr' }))].filter(({ row }) => !seen.has(row.id) && seen.add(row.id));
+    // Someone who is both approvers gets the final screen at once (Confirm, and Edit hours or remarks).
+    const finalIds = new Set((finalFor || []).map((p: any) => p.id));
+    const rows = [...(mineRows || []).map((row: any) => ({ row, stage: finalIds.has(row.employee_id) ? 'hr' : 'supervisor' })), ...(finalRows.data || []).map((row: any) => ({ row, stage: 'hr' }))].filter(({ row }) => !seen.has(row.id) && seen.add(row.id));
     const ids = [...new Set(rows.map(({ row }) => row.employee_id))];
     const { data: people } = ids.length ? await db.from('hr_employees').select('id,full_name').in('id', ids) : { data: [] };
     const names = new Map<string, string>((people || []).map((p: any) => [p.id, p.full_name] as [string, string]));
@@ -890,18 +895,18 @@ export async function attendanceStaffAction(req: any, res: any, db: any, staff: 
     const id = text(body.id, 60);
     const waiting = await readRequest(db, id);
     if (waiting.employee_id === me.id) throw fail(403, 'You cannot approve your own request. Another HR officer or your supervisor decides it.');
-    // A request a supervisor has approved is waiting for HR: an HR officer confirms it here (OT at the chosen rate, or the forgotten clock).
-    if (waiting.status === 'supervisor_approved' && isHr) await hrDecide(db, id, String(body.decision), text(body.note, 300), me.full_name, Number(body.rate) || 1.5, body.minutes);
+    const isFinal = (await finalApproverOf(waiting.employee_id)) === me.id;
+    // The second approver closes it. When the first approver is also the second, one approval is enough.
+    if (isFinal && (waiting.status === 'supervisor_approved' || (waiting.status === 'pending' && waiting.approver_id === me.id))) await hrDecide(db, id, String(body.decision), text(body.note, 300), me.full_name, Number(body.rate) || 1.5, body.minutes, body.override && typeof body.override === 'object' ? body.override : null);
     else await supervisorDecide(db, id, String(body.decision), text(body.note, 300), me.full_name, me.id);
     return res.status(200).json({ success: true });
   }
-  // An HR officer changes the remarks of an OT request that is waiting for HR (also available from the phone). Only while the pay month of that date is still open.
+  // The second approver changes the remarks of a request, OT or forgotten clock (from the phone). Only while the pay month of that date is still open.
   if (req.method === 'POST' && action === 'attendance_request_set_remarks') {
-    if (!isHr) throw fail(403, 'Only HR can change the remarks.');
     const request = await readRequest(db, text(body.id, 60));
+    if ((await finalApproverOf(request.employee_id)) !== me.id) throw fail(403, 'Only the second approver can change the remarks.');
     if (request.employee_id === me.id) throw fail(403, 'You cannot change your own request.');
-    if (isMissedClock(String(request.reason || ''))) throw fail(400, 'This is for OT requests, not missed clocks.');
-    if (!['pending', 'supervisor_approved', 'approved'].includes(String(request.status))) throw fail(409, 'Only an OT request that is waiting or approved can be changed.');
+    if (!['pending', 'supervisor_approved', 'approved'].includes(String(request.status))) throw fail(409, 'Only a request that is waiting or approved can be changed.');
     await assertPayrollOpen(db, request.employee_id, String(request.work_date));
     const remarks = text(body.remarks, 500);
     const { error } = await db.from('hr_attendance_requests').update({ remarks }).eq('id', request.id);
