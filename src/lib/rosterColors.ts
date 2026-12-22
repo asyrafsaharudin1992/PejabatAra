@@ -11,7 +11,7 @@ export const rosterColors = [
   { codes: ['OFF'], label: 'OFF', backgroundColor: '#F1F5F9', textColor: '#475569' },
   { codes: ['REST'], label: 'REST', backgroundColor: '#E2E8F0', textColor: '#334155' },
   { codes: ['AL'], label: 'AL', backgroundColor: '#E0E7FF', textColor: '#3730A3' },
-  { codes: ['MC', 'ML', 'UPL', 'EL'], label: 'MC / ML / UPL / EL', backgroundColor: '#FFE4E6', textColor: '#881337' },
+  { codes: ['ML', 'EL', 'HOSP', 'MARRG', 'HAJUMR', 'UL', 'ULEL', 'MATN', 'MC', 'UPL'], label: 'ML / EL / UL / ULEL', backgroundColor: '#FFE4E6', textColor: '#881337' },
   { codes: ['PH'], label: 'PH', backgroundColor: '#F3E8FF', textColor: '#581C87' },
 ];
 export function rosterShiftColor(value: string | number) {

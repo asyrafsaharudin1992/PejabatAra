@@ -2085,7 +2085,7 @@ export async function hrHandler(req: any, res: any) {
       const wantOriginal = String(req.query.version) === 'original';
       if (wantOriginal && month < ROSTER_ORIGINAL_FROM) throw fail(404, 'The start-of-month version is kept from December 2026. Choose Current for this month.');
       if (wantOriginal && !original) throw fail(404, 'The start-of-month version of this roster has not been saved yet. It is saved by itself when the first change is made in the month, or press Save as original in Roster.');
-      const data = wantOriginal && original ? original.days.map(([employee_id, work_date, shift]) => ({ employee_id, work_date, shift, works: !['OFF', 'REST', 'PH', 'NA', 'RESIGN', 'AL', 'UPL', 'MC', 'EL'].includes(shift), note: '' })) : liveData;
+      const data = wantOriginal && original ? original.days.map(([employee_id, work_date, shift]) => ({ employee_id, work_date, shift, works: !['OFF', 'REST', 'PH', 'NA', 'RESIGN'].includes(shift) && !ROSTER_LEAVE_CODES.has(shift), note: '' })) : liveData;
       // Staff with a fixed weekly schedule (admin office: Monday to Friday, a default shift on the profile) have no stored roster rows
       // except for leave and the like. Their days without a row are shown from the profile, so the grid is not empty. Leave and public holidays stay as they are.
       const { data: fixedPeople } = await db.from('hr_employees').select('id,company,employee_code,full_name,designation,assessment_staff_id,work_days,default_shift,holiday_group').eq('status', 'Active').not('default_shift', 'is', null).neq('default_shift', '').limit(500);
@@ -2105,8 +2105,6 @@ export async function hrHandler(req: any, res: any) {
       ]) : [{ data: [] }, { data: [] }];
       const holidayOn = new Set((holidays || []).map((row: any) => `${row.group_code}|${row.holiday_date}`));
       const automatic: any[] = [];
-      // The roster codes for the leave types (unpaid leave is UPL there).
-      const LEAVE_CODE: Record<string, string> = { AL: 'AL', ML: 'ML', EL: 'EL', UL: 'UPL', ULEL: 'UPL', HOSP: 'HOSP', MATN: 'MATN', MARRG: 'MARRG' };
       for (const person of fixed) {
         for (let date = start; date <= end; date = new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)) {
           if (stored.has(`${person.id}|${date}`)) continue;
@@ -2114,7 +2112,7 @@ export async function hrHandler(req: any, res: any) {
           if (['SG-MNG', 'MLHL'].includes(person.holiday_group || '') && holidayOn.has(`${person.holiday_group}|${date}`)) { automatic.push({ id: person.id, date, shift: 'PH', works: false, note: 'Public holiday', auto: true }); continue; }
           if (!person.work_days.includes(new Date(`${date}T00:00:00Z`).getUTCDay())) continue;
           const leave = (leaves || []).find((item: any) => item.employee_id === person.id && item.start_date <= date && item.end_date >= date);
-          if (leave) { automatic.push({ id: person.id, date, shift: LEAVE_CODE[leave.leave_type] || leave.leave_type, works: false, note: 'Approved leave', auto: true }); continue; }
+          if (leave) { automatic.push({ id: person.id, date, shift: leave.leave_type, works: false, note: 'Approved leave', auto: true }); continue; }
           automatic.push({ id: person.id, date, shift: person.default_shift, works: true, note: 'From the profile: the usual shift, Monday to Friday', auto: true });
         }
       }
@@ -2145,8 +2143,7 @@ export async function hrHandler(req: any, res: any) {
       const doctors = new Set((people || []).filter((p: any) => /\b(DR|DOCTOR)\b/i.test(p.designation || '')).map((p: any) => p.id));
       // SK wrote its clinic assistant shifts differently from KJ; the KJ names are saved (doctors keep AM, PM and OH).
       const SK_CODES: Record<string, string> = { 'AM': 'AM-9', 'AM 9': 'AM-12', 'AM 5': 'AM-5' };
-      const NOT_WORKING = new Set(['OFF', 'OFF 1ST', 'OFF 2ND', 'REST', 'NA', 'PH', 'RESIGN', 'OD', 'RD', 'AL', 'UPL', 'MC', 'ML', 'EL', '']);
-      const LEAVE = new Set(['AL', 'UPL', 'MC', 'ML', 'EL']);
+      const NOT_WORKING = new Set(['OFF', 'OFF 1ST', 'OFF 2ND', 'REST', 'NA', 'PH', 'RESIGN', 'OD', 'RD', ...ROSTER_LEAVE_CODES, '']);
       const unknown = new Set<string>(); const out: any[] = [];
       for (const row of rows) {
         const date = /^\d{4}-\d{2}-\d{2}$/.test(String(row.date)) ? String(row.date) : '';
@@ -2157,7 +2154,7 @@ export async function hrHandler(req: any, res: any) {
         let shift = text(row.shift, 30).toUpperCase().replace(/\s+/g, ' ');
         if (text(row.company, 4).toUpperCase() === 'SK' && !doctors.has(id)) shift = SK_CODES[shift] || shift;
         if (!shift) continue; // a blank cell means no schedule, so the weekly working days apply
-        out.push({ employee_id: id, work_date: date, shift, works: !NOT_WORKING.has(shift), note: LEAVE.has(shift) ? shift : '' });
+        out.push({ employee_id: id, work_date: date, shift, works: !NOT_WORKING.has(shift), note: ROSTER_LEAVE_CODES.has(shift) ? shift : '' });
       }
       if (unknown.size) throw fail(400, `These staff codes are not in HR: ${[...unknown].join(', ')}.`);
       if (!out.length) throw fail(400, 'There are no valid roster rows.');
@@ -3010,7 +3007,7 @@ export async function hrHandler(req: any, res: any) {
     // One day changed on screen by HR. It is saved and written to the audit log (who, when, before, after, and an optional
     // reason). An empty code clears the day, so the person's usual working weekdays apply again.
     if (req.method === 'POST' && action === 'roster_set') {
-      const ROSTER_CODES = new Set(['AM-9', 'AM-12', 'AM-6', 'AM-5', 'PM', 'OFF', 'REST', 'AM', 'OH', 'PH', 'NA', 'RESIGN', 'AL', 'UPL', 'MC']);
+      const ROSTER_CODES = new Set(['AM-9', 'AM-12', 'AM-6', 'AM-5', 'PM', 'OFF', 'REST', 'AM', 'OH', 'PH', 'NA', 'RESIGN', ...ROSTER_LEAVE_CODES]);
       const employeeId = text(body.employeeId, 60), date = text(body.date, 10), reason = text(body.reason, 200);
       const shift = text(body.shift, 30).toUpperCase();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw fail(400, 'Choose a valid date.');
@@ -3027,8 +3024,8 @@ export async function hrHandler(req: any, res: any) {
       if (beforeError) throw beforeError;
       if ((before?.shift || '') === shift) throw fail(400, 'That is already the code for this day.');
       if (shift) {
-        const works = !['OFF', 'REST', 'PH', 'NA', 'RESIGN', 'AL', 'UPL', 'MC'].includes(shift);
-        const { error } = await db.from('hr_roster').upsert({ employee_id: employeeId, work_date: date, shift, works, note: ['AL', 'UPL', 'MC'].includes(shift) ? shift : '' }, { onConflict: 'employee_id,work_date' });
+        const works = !['OFF', 'REST', 'PH', 'NA', 'RESIGN'].includes(shift) && !ROSTER_LEAVE_CODES.has(shift);
+        const { error } = await db.from('hr_roster').upsert({ employee_id: employeeId, work_date: date, shift, works, note: ROSTER_LEAVE_CODES.has(shift) ? shift : '' }, { onConflict: 'employee_id,work_date' });
         if (error) throw error;
       } else {
         const { error } = await db.from('hr_roster').delete().eq('employee_id', employeeId).eq('work_date', date);

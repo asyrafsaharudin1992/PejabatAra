@@ -13,7 +13,7 @@ import { Pager, usePaged } from './Pager';
 import { PrintPage, PrintPortal } from './PrintPortal';
 import { usePrintSheet } from './IncentiveSheet';
 import { HRRosterDraft } from './HRRosterDraft';
-import { skippedLeaveNote } from './lib/rosterLeave';
+import { ROSTER_LEAVE_CODES, skippedLeaveNote } from './lib/rosterLeave';
 
 // Office HR: the duty roster by month, for staff and for doctors, as a table (one row per person and one column per day)
 // or as a calendar. Leave is counted on the days marked as working here; a date with no roster falls back to the
@@ -50,7 +50,7 @@ const staffState = (person: Person): { label: string; bar: string; tag: string }
 };
 // "AHMAD SYAFIQ BIN SO'IB" becomes "Syafiq": the first name that is not a common first word.
 export const guessName = (name: string) => { const words = name.split(/\s+/).filter(Boolean); const word = words.find((item) => !/^(AHMAD|MOHAMAD|MUHAMAD|MUHAMMAD|MOHD|NUR|NURUL|SITI)$/i.test(item)) || words[0] || ''; return word.charAt(0) + word.slice(1).toLowerCase(); };
-const isLeave = (day: Day) => !day.works && ['AL', 'UPL', 'MC', 'ML', 'EL', 'HOSP', 'MATN', 'MARRG', 'HAJUMR'].includes(day.shift);
+const isLeave = (day: Day) => !day.works && ROSTER_LEAVE_CODES.has(day.shift);
 // The small line under a code: a leave still waiting for approval, or a half day of leave on a working shift.
 const leaveMark = (day?: Day) => day?.half ? `½ ${day.half}${day.pending ? ' pending' : ''}` : day?.pending ? 'pending' : '';
 const isOffice = (shift: string) => ['OH', 'AM-6', 'AM-5'].includes(shift);
@@ -75,7 +75,7 @@ function parseCsv(text: string) {
 // What each code on the roster means. The KJ names are the standard for staff; doctors use AM, PM and OH.
 const STAFF_CODES: [string, string][] = [['AM-9', '9AM – 9PM'], ['AM-12', '12PM – 9PM'], ['PM', '9PM – 9AM (night)'], ['AM-6', '9AM – 6PM'], ['AM-5', 'Office hours, 8AM – 5PM'], ['OFF', 'Off day'], ['REST', 'Rest day']];
 const DOCTOR_CODES: [string, string][] = [['AM', 'Day shift'], ['PM', 'Night shift'], ['OH', 'Office hours, 9AM – 6PM'], ['OFF', 'Off day'], ['AL', 'Annual leave']];
-const OTHER_CODES: [string, string][] = [['PH', 'Public holiday (admin staff)'], ['NA', 'Not working yet / not applicable'], ['RESIGN', 'Resigned (no schedule after)'], ['AL', 'Annual leave (a plan on the roster only; leave taken still follows the leave application)'], ['UPL', 'Unpaid leave already taken'], ['MC', 'Medical leave already taken']];
+const OTHER_CODES: [string, string][] = [['PH', 'Public holiday (admin staff)'], ['NA', 'Not working yet / not applicable'], ['RESIGN', 'Resigned (no schedule after)'], ['AL', 'Annual Leave'], ['EL', 'Emergency Leave'], ['ML', 'Medical Leave'], ['HOSP', 'Hospitalization Leave'], ['MARRG', 'Marriage Leave'], ['HAJUMR', 'Haji / Umrah Leave'], ['UL', 'Unpaid Leave'], ['ULEL', 'Unpaid Leave (Emergency)']];
 const OLD_CODES: [string, string][] = [['ASCL1', 'AM-9 (9AM – 9PM)'], ['ASCL2', 'AM-12 (12PM – 9PM)'], ['ASCL3', 'PM (9PM – 9AM, night)'], ['ASCL4', 'AM-6 (9AM – 6PM)'], ['MNG1', 'AM-5 (Pembantu Tadbir, 8AM – 5PM)'], ['MNG2', 'AM-6 (Pembantu Tadbir, 9AM – 6PM)'], ['KJADMN', 'AM-5 (Admin Klinikal KJ, 8AM – 5PM)'], ['OD', 'OFF (off day)'], ['RD', 'REST (rest day)'], ['DOCRSD', 'AM (doctor day shift)'], ['DOCRS2', 'PM (doctor night shift)'], ['DR96', 'OH (doctor office hours)']];
 
 const MONDAY_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];

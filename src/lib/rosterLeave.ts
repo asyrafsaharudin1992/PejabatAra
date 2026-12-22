@@ -1,23 +1,18 @@
 // Leave on the duty roster comes from the leave applications: an approved application shows its code, one still waiting
 // shows the code with "pending". A Clinical Admin account cannot put a leave code on the roster without an application.
 
-export const ROSTER_LEAVE_CODES = new Set(['AL', 'ML', 'EL', 'UPL', 'MC', 'HOSP', 'MATN', 'MARRG', 'HAJUMR']);
+// UPL and MC are older codes typed on the roster; a day from an application shows the Leave system's own code.
+export const ROSTER_LEAVE_CODES = new Set(['AL', 'EL', 'ML', 'HOSP', 'MARRG', 'HAJUMR', 'UL', 'ULEL', 'MATN', 'UPL', 'MC']);
 export const OPEN_LEAVE_STATUSES = ['pending', 'supervisor_approved', 'approved'];
-// Unpaid leave is UPL on the roster (UL and ULEL in Leave).
-const CODE_OF: Record<string, string> = { UL: 'UPL', ULEL: 'UPL' };
-export const leaveRosterCode = (type: string) => CODE_OF[type] || type;
 
 export type LeaveApplication = { employee_id: string; leave_type: string; start_date: string; end_date: string; half_day?: string | null; status: string };
 
 const covering = (leaves: LeaveApplication[], employeeId: string, date: string) =>
   leaves.filter((leave) => leave.employee_id === employeeId && leave.start_date <= date && leave.end_date >= date && OPEN_LEAVE_STATUSES.includes(leave.status));
 
-// Whether this code may be put on the roster for the person and day. MC on the roster is medical leave (ML) or emergency leave in Leave.
+// Whether this code may be put on the roster for the person and day. The older MC is medical leave, the older UPL either unpaid leave.
 export function leaveApplied(leaves: LeaveApplication[], employeeId: string, date: string, code: string) {
-  return covering(leaves, employeeId, date).some((leave) => {
-    const applied = leaveRosterCode(leave.leave_type);
-    return applied === code || (code === 'MC' && applied === 'ML') || (code === 'EL' && leave.leave_type === 'ULEL');
-  });
+  return covering(leaves, employeeId, date).some(({ leave_type: applied }) => applied === code || (code === 'MC' && applied === 'ML') || (code === 'UPL' && (applied === 'UL' || applied === 'ULEL')));
 }
 
 export type RosterDay = { id: string; date: string; shift: string; works: boolean; note: string; auto?: boolean; pending?: boolean; half?: string; planned?: string };
@@ -43,7 +38,7 @@ export function overlayLeave(days: RosterDay[], leaves: LeaveApplication[], work
       const isLeaveDay = day ? day.works || ROSTER_LEAVE_CODES.has(day.shift.toUpperCase()) : Boolean(workDaysOf.get(leave.employee_id)?.includes(new Date(`${date}T00:00:00Z`).getUTCDay()));
       if (!isLeaveDay) continue;
       done.add(key);
-      const code = leaveRosterCode(leave.leave_type), pending = leave.status !== 'approved';
+      const code = leave.leave_type, pending = leave.status !== 'approved';
       const note = `${pending ? 'Leave applied, pending approval' : 'Approved leave'}${leave.half_day ? ` (${leave.half_day})` : ''}`;
       out.set(key, leave.half_day && day?.works
         ? { ...day, note, pending, half: code }
