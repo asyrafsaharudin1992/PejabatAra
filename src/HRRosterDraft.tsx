@@ -315,6 +315,8 @@ function WeeklySheet({ month, dates, people, cellMap, group, company, locum, onE
   // Public holidays that operations takes (SG-OPS), shown on the sheet itself: the row is tinted and the name is in REMARK.
   const holidayGroup = 'SG-OPS';
   const phName = new Map(holidays.filter((h) => h.group === holidayGroup).map((h) => [h.date, h.name]));
+  // A holiday only the office (SG-MNG) takes is written in REMARK as PH ADMIN, with the same red tint as PH.
+  const phAdmin = new Map(holidays.filter((h) => h.group === 'SG-MNG' && !phName.has(h.date)).map((h) => [h.date, h.name]));
   const table = <table className="w-full border-collapse">
     <thead>
       <tr><th colSpan={columns.length + 3 + extra} className="border border-slate-400 bg-sky-50 px-2 py-2 text-center text-sm font-bold text-[#14233b]">*: REQUESTS &nbsp;·&nbsp; <span className="px-1" style={{ backgroundColor: locumColour }}>{typed('legend', texts.legend ?? 'Colour: locum')}</span><br />{typed('title', texts.title ?? title)}{legend && <><br /><span className="text-xs font-semibold">{legend}</span></>}</th></tr>
@@ -324,11 +326,11 @@ function WeeklySheet({ month, dates, people, cellMap, group, company, locum, onE
       const day = new Date(`${date}T00:00:00Z`);
       const weekend = [0, 6].includes(day.getUTCDay());
       return <Fragment key={date}>
-        <tr className={phName.has(date) ? 'bg-rose-100' : before(date) ? 'bg-slate-100' : weekend ? 'bg-slate-50' : ''}>
+        <tr className={phName.has(date) || phAdmin.has(date) ? 'bg-rose-100' : before(date) ? 'bg-slate-100' : weekend ? 'bg-slate-50' : ''}>
           <td {...box(`${date}|day`)} className={`${td} font-semibold`}>{MS_DAY[day.getUTCDay()]}</td><td {...box(`${date}|date`)} className={td}>{day.getUTCDate()}/{day.getUTCMonth() + 1}</td>
           {columns.map((code) => { const names = who(date, code); const blocked = code === 'OH' && group === 'doctors' && weekend && !names.length; const weekendLocum = group === 'doctors' && weekend && !before(date) && !names.length && ['AM', 'PM'].includes(code); const lacking = weekendLocum || ['AM', 'PM', 'OH'].includes(code) && needsLocum(date, code); return <td key={code} {...box(`${date}|${code}`, lacking && !blocked ? { backgroundColor: locumColour } : undefined)} className={`${td} ${blocked ? 'bg-slate-800' : lacking ? 'font-semibold' : ''}`}>{texts[`${date}|${code}`] !== undefined || editText ? typed(`${date}|${code}`, texts[`${date}|${code}`] ?? `${names.map((item) => item.text).join(', ')}${lacking ? (names.length ? ' · ' : '') + (weekendLocum && code === 'AM' && day.getUTCDay() === 6 ? 'LOCUM 9AM-6PM' : 'LOCUM') : ''}`) : <>{names.map((item, i) => <Fragment key={item.id}>{i > 0 && ', '}{onEdit && !before(date) ? <button type="button" aria-label={`Edit ${item.text} ${date}`} className="underline decoration-dotted" onClick={() => onEdit(item.id, date, item.shift)}>{item.text}</button> : item.text}</Fragment>)}{lacking && (names.length ? ' · ' : '') + (weekendLocum && code === 'AM' && day.getUTCDay() === 6 ? 'LOCUM 9AM-6PM' : 'LOCUM')}</>}</td>; })}
           {eveningLocum && <td {...box(`${date}|locum`, company === 'SK' && !locumHours(date) ? undefined : { backgroundColor: locumColour })} className="border border-slate-300 px-2 py-1 text-left text-[13px] font-semibold">{typed(`${date}|locum`, texts[`${date}|locum`] ?? (before(date) ? '' : locumHours(date)), true)}</td>}
-          <td {...box(`${date}|remark`)} className={`${td} text-xs`}>{typed(`${date}|remark`, texts[`${date}|remark`] ?? [phName.has(date) ? `PH · ${phName.get(date)}` : '', remark(date), before(date) ? '(prev. month)' : after(date) ? '(next month)' : ''].filter(Boolean).join(' '))}</td>
+          <td {...box(`${date}|remark`)} className={`${td} text-xs`}>{typed(`${date}|remark`, texts[`${date}|remark`] ?? [phName.has(date) ? `PH · ${phName.get(date)}` : phAdmin.has(date) ? `PH ADMIN · ${phAdmin.get(date)}` : '', remark(date), before(date) ? '(prev. month)' : after(date) ? '(next month)' : ''].filter(Boolean).join(' '))}</td>
         </tr>
         {((day.getUTCDay() === 0 || before(date) && (!before(dates[index + 1] || date) || addDays(date, 1) !== dates[index + 1])) && index < dates.length - 1) && <tr key={`${date}-sep`}><td colSpan={columns.length + 3 + extra} className="h-2 border border-slate-300 bg-sky-200 p-0" /></tr>}
       </Fragment>;
