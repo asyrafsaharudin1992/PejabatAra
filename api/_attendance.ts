@@ -1286,25 +1286,26 @@ export async function attendanceHrAction(req: any, res: any, db: any, action: st
   // Annual leave credit used in hours: what a day already has, and the person's Annual Leave balance.
   // Credit hours balances: everyone's balance, one person's movements, adding earned hours (or a correction), and removing a wrong entry.
   if (req.method === 'GET' && action === 'attendance_credit_hours_list') {
-    const { data: people, error } = await db.from('hr_employees').select('id,company,employee_code,full_name,designation').eq('status', 'Active').order('company').order('employee_code').limit(300);
+    const { data: people, error } = await db.from('hr_employees').select('id,company,employee_code,full_name,designation,status').order('company').order('employee_code').limit(600);
     if (error) throw error;
     const balance = await creditMinutes(db);
     if (!balance.ok) throw fail(409, 'Credit hours are not set up yet. Run the migration 202611040002_credit_hours_balance first.');
-    return res.status(200).json({ rows: (people || []).map((p: any) => ({ id: p.id, company: p.company, code: p.employee_code, name: p.full_name, designation: p.designation || '', minutes: balance.totals.get(p.id) || 0 })) });
+    // Staff who have resigned are listed too while they still have credit hours (or owe some), marked Resigned.
+    return res.status(200).json({ rows: (people || []).filter((p: any) => p.status === 'Active' || (balance.totals.get(p.id) || 0) !== 0).map((p: any) => ({ id: p.id, company: p.company, code: p.employee_code, name: p.status === 'Active' ? p.full_name : `${p.full_name} (Resigned)`, designation: p.designation || '', minutes: balance.totals.get(p.id) || 0 })) });
   }
   // The credit hours report (Reports tab): each staff member's balance, what was earned and used in a period, and the entries.
   if (req.method === 'GET' && action === 'attendance_credit_hours_report') {
     const dateOk = (value: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
     const from = dateOk(req.query.from) ? String(req.query.from) : `${today().slice(0, 4)}-01-01`, to = dateOk(req.query.to) ? String(req.query.to) : today();
-    const { data: people, error } = await db.from('hr_employees').select('id,company,employee_code,full_name,designation').eq('status', 'Active').order('company').order('employee_code').limit(300);
+    const { data: people, error } = await db.from('hr_employees').select('id,company,employee_code,full_name,designation,status').order('company').order('employee_code').limit(600);
     if (error) throw error;
     const balance = await creditMinutes(db);
     if (!balance.ok) throw fail(409, 'Credit hours are not set up yet. Run the migration 202611040002_credit_hours_balance first.');
     const { data: entries } = await db.from('hr_credit_hours').select('employee_id,entry_date,minutes,kind,note,created_by').gte('entry_date', from).lte('entry_date', to).order('entry_date').limit(5000);
     const scope = only ? new Set<string>(only) : null;
-    const rows = (people || []).filter((p: any) => !scope || scope.has(p.id)).map((p: any) => {
+    const rows = (people || []).filter((p: any) => !scope || scope.has(p.id)).filter((p: any) => p.status === 'Active' || (balance.totals.get(p.id) || 0) !== 0 || (entries || []).some((entry: any) => entry.employee_id === p.id)).map((p: any) => {
       const mine = (entries || []).filter((entry: any) => entry.employee_id === p.id);
-      return { id: p.id, company: p.company, code: p.employee_code, name: p.full_name, designation: p.designation || '', balance: balance.totals.get(p.id) || 0, earned: mine.filter((entry: any) => Number(entry.minutes) > 0).reduce((total: number, entry: any) => total + Number(entry.minutes), 0), used: mine.filter((entry: any) => Number(entry.minutes) < 0).reduce((total: number, entry: any) => total + Math.abs(Number(entry.minutes)), 0), entries: mine.map((entry: any) => ({ date: entry.entry_date, minutes: Number(entry.minutes), kind: entry.kind, note: entry.note || '', by: entry.created_by || '' })) };
+      return { id: p.id, company: p.company, code: p.employee_code, name: p.status === 'Active' ? p.full_name : `${p.full_name} (Resigned)`, designation: p.designation || '', balance: balance.totals.get(p.id) || 0, earned: mine.filter((entry: any) => Number(entry.minutes) > 0).reduce((total: number, entry: any) => total + Number(entry.minutes), 0), used: mine.filter((entry: any) => Number(entry.minutes) < 0).reduce((total: number, entry: any) => total + Math.abs(Number(entry.minutes)), 0), entries: mine.map((entry: any) => ({ date: entry.entry_date, minutes: Number(entry.minutes), kind: entry.kind, note: entry.note || '', by: entry.created_by || '' })) };
     });
     return res.status(200).json({ from, to, rows });
   }

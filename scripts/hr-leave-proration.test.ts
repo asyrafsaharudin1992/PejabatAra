@@ -7,8 +7,10 @@ assert.equal(resignationEarned(12, 2026, '2020-03-15', '2026-12-15')! - 7, 4);
 assert.equal(resignationEarned(12, 2026, '2020-03-15', '2026-11-30'), 11);
 assert.equal(resignationEarned(12, 2026, '2020-03-15', '2026-11-29'), 10);
 assert.equal(resignationEarned(12, 2026, '2020-03-15', '2026-12-31'), 12);
-assert.equal(resignationEarned(12, 2026, '2026-03-15', '2026-11-14'), 8);
-assert.equal(resignationEarned(12, 2026, '2026-03-15', '2026-11-13'), 7);
+assert.equal(resignationEarned(12, 2026, '2026-03-15', '2026-11-14'), 7, 'Joined mid March: April to October');
+assert.equal(resignationEarned(12, 2026, '2026-03-15', '2026-11-30'), 8, 'Last day of November counts November');
+// Amirah (Infotech): joined 3 Feb, left 19 Dec = March to November, 9 months.
+assert.equal(resignationEarned(15, 2026, '2026-02-03', '2026-12-19'), 11);
 assert.equal(resignationEarned(12, 2026, '2026-01-01', '2026-01-15'), 0);
 assert.equal(resignationEarned(12, 2026, null, '2026-01-15'), 0);
 assert.equal(resignationEarned(12, 2026, '2020-01-01', '2025-12-31'), 0);

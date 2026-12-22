@@ -4,16 +4,18 @@ export function joinYearEarned(eligible: number, year: number, joinDate?: string
   if (!joinDate || joinDate.slice(0, 4) !== String(year)) return null;
   return resignationEarned(eligible, year, joinDate, `${year}-12-31`);
 }
-// Resignation uses completed months in the balance year, including the last working day.
+// Resignation: whole calendar months worked in the balance year, as Infotech counts them. A month joined after the 1st does not count,
+// and the month of the last working day counts only if that day is the last day of the month (joined 3 Feb, left 19 Dec: March to November = 9 months).
 // null means the existing annual leave rules still apply; zero is a real entitlement.
 export function resignationEarned(eligible: number, year: number, joinDate?: string | null, resignDate?: string | null): number | null {
   if (!resignDate || !year || resignDate > `${year}-12-31`) return null;
   const start = joinDate && joinDate > `${year}-01-01` ? joinDate : `${year}-01-01`;
   if (resignDate < start) return 0;
-  const from = new Date(`${start}T00:00:00Z`);
-  const end = new Date(`${resignDate}T00:00:00Z`);
-  end.setUTCDate(end.getUTCDate() + 1);
-  const months = Math.max(0, Math.min(12, (end.getUTCFullYear() - from.getUTCFullYear()) * 12 + end.getUTCMonth() - from.getUTCMonth() - (end.getUTCDate() < from.getUTCDate() ? 1 : 0)));
+  const index = (date: string) => Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
+  const first = index(start) + (Number(start.slice(8, 10)) > 1 ? 1 : 0);
+  const lastDay = new Date(Date.UTC(Number(resignDate.slice(0, 4)), Number(resignDate.slice(5, 7)), 0)).getUTCDate();
+  const last = index(resignDate) - (Number(resignDate.slice(8, 10)) === lastDay ? 0 : 1);
+  const months = Math.max(0, Math.min(12, last - first + 1));
   return Math.round(eligible * months / 12);
 }
 
