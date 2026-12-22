@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, Eye, Lock } from 'lucide-react';
 import { officeFetch } from './lib/officeApi';
 import { downloadBlob } from './lib/downloadBlob';
@@ -14,10 +14,10 @@ type Props = {
   key?: string;
   year: number; month: number; monthName: string; person: { id: string; fullName: string; company: string; earlierLocked?: boolean };
   report: SummaryRow; defaultValueDate: string; locked: boolean; publishedAt?: string; shown: boolean; ready: boolean; saved: boolean; inputs: PayInputs;
-  onIncentive: (lines: Adjustment[], message: string) => void; onDone: (message: string) => Promise<void>; onError: (message: string) => void;
+  onIncentive: (lines: Adjustment[], message: string) => void; onLeavePayment: (line: Adjustment | null, message: string) => void; onDone: (message: string) => Promise<void>; onError: (message: string) => void;
 };
 
-export function FinalPay({ year, month, monthName, person, report, defaultValueDate, locked, publishedAt, shown, ready, saved, inputs, onIncentive, onDone, onError }: Props) {
+export function FinalPay({ year, month, monthName, person, report, defaultValueDate, locked, publishedAt, shown, ready, saved, inputs, onIncentive, onLeavePayment, onDone, onError }: Props) {
   const [valueDate, setValueDate] = useState(defaultValueDate);
   const [busy, setBusy] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
@@ -64,6 +64,26 @@ export function FinalPay({ year, month, monthName, person, report, defaultValueD
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to read the incentive.'); }
     setBusy(false);
   };
+  // The annual leave left is paid when someone leaves (Infotech: ANNUAL LEAVE PAYMENT, salary / 26 per day). It is put under Additions by itself once when
+  // this box opens on a payslip that is not locked and has no such line; the button works it out again (it replaces that line). Press Update to save.
+  const leaveLine = async (automatic: boolean) => {
+    if (!automatic) setBusy(true);
+    try {
+      const response = await officeFetch(`${API}&action=payroll_leaver_leave_payment&year=${year}&month=${month}&employeeId=${person.id}`);
+      const data = await response.json();
+      if (!response.ok || data.error) throw new Error(data.error || 'Unable to read the annual leave.');
+      if (!(data.amount > 0)) { if (!automatic) onLeavePayment(null, data.salary > 0 ? 'No annual leave left to pay.' : 'There is no basic salary on the profile, so the annual leave payment cannot be worked out.'); }
+      else onLeavePayment({ type: 'Annual leave payment', amount: data.amount, note: `Annual leave payment ${data.days} day${data.days === 1 ? '' : 's'} (${data.year})`, source: 'finalpay-leave' }, `Annual leave payment RM${Number(data.amount).toFixed(2)} (${data.days} day${data.days === 1 ? '' : 's'}) added under Additions / Deductions. Press Update.`);
+    } catch (cause) { if (!automatic) onError(cause instanceof Error ? cause.message : 'Unable to read the annual leave.'); }
+    if (!automatic) setBusy(false);
+  };
+  const tried = useRef(false);
+  useEffect(() => {
+    if (tried.current || locked || !shown) return;
+    tried.current = true;
+    if ((inputs.adjustments || []).some((item) => item.source === 'finalpay-leave' || item.type === 'Annual leave payment')) return;
+    void leaveLine(true);
+  }, [locked, shown]);
   const bank = async (show: boolean) => {
     setBusy(true);
     try {
@@ -78,7 +98,7 @@ export function FinalPay({ year, month, monthName, person, report, defaultValueD
   return <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50/50 p-4">
     <div><h3 className="font-semibold text-[#14233b]">Final pay (paid on its own, before the month)</h3>
       <p className="text-sm text-slate-600">1. Check the figures and press <b>Update</b>. 2. <b>Lock final pay</b>. 3. Make the <b>Maybank</b> file for this person and send it to Finance. 4. After it is paid, <b>Publish payslip</b>; until then the staff member does not see it. The monthly salary file leaves this person out. KWSP, PERKESO / EIS and ePCB are filed with the month as usual.</p></div>
-    {!locked && <div className="flex flex-wrap items-center gap-2"><button type="button" disabled={busy || !shown} onClick={() => void getIncentive()} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40">Get incentive</button><span className="text-xs text-slate-500">{shown ? 'Only if the incentive is to be paid now. Once locked, the incentive Maybank file leaves it out.' : 'Press Show amounts first.'}</span></div>}
+    {!locked && <div className="flex flex-wrap items-center gap-2"><button type="button" disabled={busy || !shown} onClick={() => void leaveLine(false)} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40">Annual leave payment</button><button type="button" disabled={busy || !shown} onClick={() => void getIncentive()} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-bold text-[#0b587b] disabled:opacity-40">Get incentive</button><span className="text-xs text-slate-500">{shown ? 'Only if the incentive is to be paid now. Once locked, the incentive Maybank file leaves it out.' : 'Press Show amounts first.'}</span></div>}
     {!locked ? <div className="flex flex-wrap items-center gap-3">
       <button type="button" disabled={busy || !ready || !saved || !person.earlierLocked} onClick={lock} className="inline-flex h-10 items-center gap-2 rounded-xl bg-slate-800 px-4 text-sm font-bold text-white disabled:opacity-40"><Lock className="h-4 w-4" />{busy ? 'Locking…' : 'Lock final pay'}</button>
       <span className="text-xs text-slate-500">{!person.earlierLocked ? 'Lock the earlier month first.' : !saved ? 'Press Update first to save the figures.' : !ready ? 'Press Show amounts, and Update if you changed anything.' : ''}</span>

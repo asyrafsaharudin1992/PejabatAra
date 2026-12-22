@@ -12,7 +12,7 @@ import { codesOf, INCENTIVE_CODES, INCENTIVE_GROUPS, rateOn } from '../src/lib/i
 import { hrCalendarAction } from './_hr-calendar.js';
 import { newCode } from '../src/lib/shiftCodes.js';
 import { payslipLeave, unpaidByDate } from './_leave-summary.js';
-import { ADJUSTMENT_TYPES, calculatePayslip, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay, payslipHeld, leaverClaimMonths, incentiveStillDue } from '../src/lib/payrollRun.js';
+import { ADJUSTMENT_TYPES, calculatePayslip, leavePayment, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay, payslipHeld, leaverClaimMonths, incentiveStillDue } from '../src/lib/payrollRun.js';
 import { epcbFile, epfFormA, socsoFile } from '../src/lib/payrollFiles.js';
 import { fluFormHr, fluFormOpen } from './_staff-forms.js';
 import { pdfFormHrAction } from './_pdf-forms.js';
@@ -2557,6 +2557,20 @@ export async function hrHandler(req: any, res: any) {
       const { data: claims } = months.length && me.assessment_staff_id ? await db.from('incentive_claims').select('month,entries,hr_submitted_at').eq('staff_id', me.assessment_staff_id).in('month', months).limit(50) : { data: [] as any[] };
       const waiting = (claims || []).reduce((sum: number, row: any) => sum + (Array.isArray(row.entries) ? row.entries : []).filter((entry: any) => !row.hr_submitted_at || !['approved', 'rejected'].includes(entry?.review)).length, 0);
       return res.status(200).json({ items, waiting });
+    }
+
+    // The annual leave left of someone who has left, to put on their final pay as an addition (Infotech: ANNUAL LEAVE PAYMENT, salary / 26 per day).
+    if (req.method === 'GET' && action === 'payroll_leaver_leave_payment') {
+      const year = Math.round(Number(req.query.year)), month = Math.round(Number(req.query.month)), id = text(req.query.employeeId, 60);
+      if (!(year >= 2026 && year <= 2100) || !(month >= 1 && month <= 12) || !/^[0-9a-f-]{36}$/i.test(id)) throw fail(400, 'Choose a staff member and a month.');
+      const { data: me, error } = await db.from('hr_employees').select('basic_salary,resign_date').eq('id', id).maybeSingle();
+      if (error) throw error;
+      if (!me || !leftInPeriod(me.resign_date, year, month)) throw fail(400, 'This is only for staff whose last day is inside this pay period.');
+      const balanceYear = Number(String(me.resign_date).slice(0, 4));
+      const { data: row, error: balanceError } = await db.from('hr_leave_balances').select('balance').eq('employee_id', id).eq('leave_group', 'AL').eq('year', balanceYear).maybeSingle();
+      if (balanceError) throw balanceError;
+      const days = Math.max(0, Math.round(Number(row?.balance || 0) * 100) / 100), salary = Number(me.basic_salary || 0);
+      return res.status(200).json({ days, year: balanceYear, salary, amount: salary > 0 ? leavePayment(salary, days) : 0 });
     }
 
     // A locked final pay is shown to the staff member only after HR publishes it. Unlocking it hides it again (locking writes a new result).

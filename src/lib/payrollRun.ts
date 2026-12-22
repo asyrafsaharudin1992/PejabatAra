@@ -27,10 +27,12 @@ export type PayInputs = { ot: number; restPh: number; shiftAllowance: number; un
 // Back pay is the other exception, as in Infotech: it is a wage, so KWSP, PERKESO, EIS and SKBBK count it too (HRDF does not). "Net correction" is for
 // putting right a difference in nett pay whose contributions were already filed with the month it belongs to: no contributions.
 // but is not taxed (as in Infotech, whose year-to-date wages leave it out).
-export type Adjustment = { type: string; amount: number; note: string; source?: 'incentive' | 'finalpay-incentive'; claimMonth?: string };
-export const ADJUSTMENT_TYPES = ['Advance', 'Director fee', 'Incentive', 'Bonus', 'Back pay', 'Net correction', 'Other'];
+export type Adjustment = { type: string; amount: number; note: string; source?: 'incentive' | 'finalpay-incentive' | 'finalpay-leave'; claimMonth?: string };
+export const ADJUSTMENT_TYPES = ['Advance', 'Director fee', 'Incentive', 'Bonus', 'Back pay', 'Net correction', 'Annual leave payment', 'Other'];
 export const adjustmentTotals = (list?: Adjustment[]) => ({ add: money((list || []).reduce((sum, item) => sum + (item.amount > 0 ? item.amount : 0), 0)), less: money((list || []).reduce((sum, item) => sum + (item.amount < 0 ? -item.amount : 0), 0)) });
 export const backPay = (list?: Adjustment[]) => money((list || []).reduce((sum, item) => sum + (item.amount > 0 && item.type === 'Back pay' ? item.amount : 0), 0));
+// Annual leave payment (Infotech's ALPAY: EPF none, PCB no, SOCSO / EIS / HRDF no): paid and in the gross, but not in any contribution and not taxed for PCB.
+export const leavePaymentPay = (list?: Adjustment[]) => money((list || []).reduce((sum, item) => sum + (item.amount > 0 && item.type === 'Annual leave payment' ? item.amount : 0), 0));
 export const incentivePay = (list?: Adjustment[]) => money((list || []).reduce((sum, item) => sum + (item.amount > 0 && (item.type === 'Incentive' || item.source === 'incentive') ? item.amount : 0), 0));
 // A saved payslip's gross for tax (yearly figures): without the incentive. On a slip brought over from Infotech it is the "Incentives" line (or the care coordinator allowance, which is an incentive) counted in its gross.
 export function taxableGross(result: { gross?: number; nonTaxable?: number; source?: string; allowances?: { name?: string; amount?: number }[] } | null | undefined) {
@@ -50,6 +52,8 @@ const money = (value: number) => Math.round(value * 100) / 100;
 // Infotech: daily rate = salary / 26; hourly rate = daily rate / 8, shown to the sen. OT hours are paid at the hourly rate times the rate chosen.
 // A rest day worked is paid one day's rate, a public holiday worked two days' rate (hours beyond the normal day go in as OT at 2.0).
 export const dailyRate = (salary: number) => salary / 26;
+// Annual leave left when someone leaves is paid at salary / 26 per day, the daily amount shown to the sen first (Infotech: 3 days at 2300 = 88.46 x 3 = 265.38).
+export const leavePayment = (salary: number, days: number) => money(money(salary / 26) * Math.max(0, days));
 // Unpaid leave is cut at salary / 30 per day (Infotech's setting), the daily amount shown to the sen.
 export const unpaidDayRate = (salary: number) => money(salary / 30);
 
@@ -165,7 +169,7 @@ export function calculatePayslip(staff: PayStaff, given: PayInputs, ytd: PayYtd,
   const hrdfEmployer = flag(s, 'hrdf', false) ? ringgit(hrdf(basic)) : 0;
 
   // Not taxed: incentives, and any monthly allowance Infotech does not count for PCB (such as Care Coordinator).
-  const nonTaxable = money(incentivePay(given.adjustments) + allowances.filter((item) => item.type && !item.type.pcb).reduce((sum, item) => sum + item.amount, 0)), taxable = money(gross - nonTaxable);
+  const nonTaxable = money(incentivePay(given.adjustments) + leavePaymentPay(given.adjustments) + allowances.filter((item) => item.type && !item.type.pcb).reduce((sum, item) => sum + item.amount, 0)), taxable = money(gross - nonTaxable);
   let pcb = 0, chargeable = 0;
   if (flag(s, 'pcbApplied', true) && flag(s, 'taxResident', true)) {
     const result = pcbNormal(pcbInputOf(staff, ytd, taxable, kwspEmployee, year, month));
