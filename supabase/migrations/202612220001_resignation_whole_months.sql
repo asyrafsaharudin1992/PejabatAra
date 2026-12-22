@@ -16,7 +16,7 @@ begin
   if last_day < starts then return 0; end if;
   first_month := extract(year from starts)::integer * 12 + extract(month from starts)::integer - 1 + (case when extract(day from starts) > 1 then 1 else 0 end);
   last_month := extract(year from last_day)::integer * 12 + extract(month from last_day)::integer - 1
-    - (case when last_day = (date_trunc('month', last_day) + interval '1 month - 1 day')::date then 0 else 1 end);
+    - (case when last_day = (date_trunc('month', last_day) + interval '1 month' - interval '1 day')::date then 0 else 1 end);
   months := greatest(0, least(12, last_month - first_month + 1));
   return round(eligible * months / 12);
 end;
