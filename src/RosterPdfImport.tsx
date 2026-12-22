@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
+import { skippedLeaveNote } from './lib/rosterLeave';
 import type { RosterPdfResult } from './lib/rosterPdfRead';
 
 // After a roster PDF is chosen: shows who each column is (the sheet only has short names), and saves nothing until the person presses Import.
@@ -47,7 +48,7 @@ export function RosterPdfImport({ fileName, result, api, fixedCompany, source = 
       if (response.error) throw new Error(response.error);
       let notesNote = '';
       if (keepNotes) { try { const saved = await api('action=roster_notes_save', { company, month: result.month, request: notes.request, remarks: notes.remarks }); if (saved.error) throw new Error(saved.error); notesNote = ` The notes for ${monthLabel} were saved.`; } catch (cause) { notesNote = ` The roster was imported, but the notes were not saved: ${cause instanceof Error ? cause.message : 'unknown error'}.`; } }
-      onDone((response.saved ? `${source === 'text' ? 'Pasted schedule' : 'Roster PDF'} imported: ${response.added} new day${response.added === 1 ? '' : 's'}, ${response.changed} changed, ${response.same} already the same.${response.changed ? ' The changed days are in the change log below.' : ''}` : `Nothing to change: all ${response.same} days in the schedule are already in the roster.`) + notesNote);
+      onDone((response.saved ? `${source === 'text' ? 'Pasted schedule' : 'Roster PDF'} imported: ${response.added} new day${response.added === 1 ? '' : 's'}, ${response.changed} changed, ${response.same} already the same.${response.changed ? ' The changed days are in the change log below.' : ''}` : response.skippedLeave?.length ? 'Nothing was saved.' : `Nothing to change: all ${response.same} days in the schedule are already in the roster.`) + skippedLeaveNote(response.skippedLeave) + notesNote);
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to import the roster.'); }
     setSaving(false);
   };

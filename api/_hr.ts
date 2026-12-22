@@ -11,6 +11,7 @@ import { loadReviewReminders } from './_review.js';
 import { codesOf, INCENTIVE_CODES, INCENTIVE_GROUPS, rateOn } from '../src/lib/incentiveCodes.js';
 import { hrCalendarAction } from './_hr-calendar.js';
 import { newCode } from '../src/lib/shiftCodes.js';
+import { OPEN_LEAVE_STATUSES, ROSTER_LEAVE_CODES, leaveApplied, overlayLeave, type LeaveApplication, type RosterDay } from '../src/lib/rosterLeave.js';
 import { payslipLeave, unpaidByDate } from './_leave-summary.js';
 import { ADJUSTMENT_TYPES, calculatePayslip, leavePayment, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay, payslipHeld, leaverClaimMonths, incentiveStillDue } from '../src/lib/payrollRun.js';
 import { epcbFile, epfFormA, socsoFile } from '../src/lib/payrollFiles.js';
@@ -654,6 +655,13 @@ async function keepHistory(db: any, employeeId: string, lines: CareerLine[]) {
   if (!lines.length) return;
   try { await db.from('hr_career_history').insert(lines.map((entry) => ({ ...entry, employee_id: employeeId }))); } catch { /* the history table may not be set up */ }
 }
+// The leave applications (waiting or approved) of these people that touch the dates.
+async function leaveApplications(db: any, ids: string[], from: string, to: string): Promise<LeaveApplication[]> {
+  const { data, error } = await db.from('hr_leave_requests').select('employee_id,leave_type,start_date,end_date,half_day,status').in('employee_id', ids).in('status', OPEN_LEAVE_STATUSES).lte('start_date', to).gte('end_date', from).limit(5000);
+  if (error) throw error;
+  return data || [];
+}
+
 export async function hrHandler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
   try {
@@ -2082,7 +2090,10 @@ export async function hrHandler(req: any, res: any) {
       // except for leave and the like. Their days without a row are shown from the profile, so the grid is not empty. Leave and public holidays stay as they are.
       const { data: fixedPeople } = await db.from('hr_employees').select('id,company,employee_code,full_name,designation,assessment_staff_id,work_days,default_shift,holiday_group').eq('status', 'Active').not('default_shift', 'is', null).neq('default_shift', '').limit(500);
       const fixed = wantOriginal ? [] : (fixedPeople || []).filter((p: any) => Array.isArray(p.work_days) && p.work_days.length && !p.work_days.includes(-1));
-      const ids = [...new Set([...(data || []).map((row: any) => row.employee_id), ...fixed.map((p: any) => p.id)])];
+      // Leave applied for (approved or still waiting) shows on the current roster, also for someone with no roster row that month.
+      const { data: applications, error: applicationsError } = wantOriginal ? { data: [], error: null } : await db.from('hr_leave_requests').select('employee_id,leave_type,start_date,end_date,half_day,status').in('status', OPEN_LEAVE_STATUSES).lte('start_date', end).gte('end_date', start).limit(3000);
+      if (applicationsError) throw applicationsError;
+      const ids = [...new Set([...(data || []).map((row: any) => row.employee_id), ...fixed.map((p: any) => p.id), ...(applications || []).map((row: any) => row.employee_id)])];
       const { data: everyoneWithDays } = ids.length ? await db.from('hr_employees').select('id,company,employee_code,full_name,designation,department,join_date,confirm_date,resign_date,assessment_staff_id').in('id', ids) : { data: [] };
       // Someone who left before this month is not on its roster (an old leftover day, written before they left, must not bring them back: a resigned doctor next to the locum of the same name).
       const people = (everyoneWithDays || []).filter((p: any) => !(p.resign_date && String(p.resign_date) < start));
@@ -2110,9 +2121,15 @@ export async function hrHandler(req: any, res: any) {
       const linked = (people || []).map((p: any) => p.assessment_staff_id).filter(Boolean);
       const { data: logins } = linked.length ? await db.from('assessment_staff').select('id,name').in('id', linked) : { data: [] };
       const shortNames = new Map((logins || []).map((login: any) => [login.id, String(login.name || '')])); // the name they sign in with
+      // The leave goes on top of the current roster; the start-of-month version is left as it was.
+      const shownDays: RosterDay[] = [...(data || []).map((row: any) => ({ id: row.employee_id, date: row.work_date, shift: row.shift, works: row.works, note: row.note })), ...automatic];
+      const listed = (people || []).map((p: any) => p.id);
+      const { data: weekdays } = listed.length ? await db.from('hr_employees').select('id,work_days').in('id', listed) : { data: [] };
+      const workDaysOf = new Map<string, number[]>((weekdays || []).map((p: any) => [p.id, Array.isArray(p.work_days) ? p.work_days : []]));
+      const withLeave = overlayLeave(shownDays, applications || [], workDaysOf, start, end);
       // Who may change what: HR changes everything; a Clinical Admin account only its own branch (`edit.company`).
       const editCompany = profile.role === 'super_admin' || access.includes('hr') || access.includes('coo') ? '' : await clinicalCompany(db, user.id);
-      return res.status(200).json({ original: original ? { savedAt: original.savedAt, source: original.source } : null, version: wantOriginal ? 'original' : 'current', month, people: [...(people || []).map((p: any) => ({ id: p.id, company: p.company, code: p.employee_code, name: p.full_name, short: shortNames.get(p.assessment_staff_id) || '', designation: p.designation || '', department: p.department || '', joinDate: p.join_date || null, confirmDate: p.confirm_date || null, resignDate: p.resign_date || null })), ...GUEST_DOCTORS.map((g) => ({ id: g.id, company: g.company, code: g.code, name: g.name, short: g.name, designation: g.designation, department: '', joinDate: null, confirmDate: null, resignDate: null }))], days: [...(data || []).map((row: any) => ({ id: row.employee_id, date: row.work_date, shift: row.shift, works: row.works, note: row.note })), ...automatic, ...GUEST_DOCTORS.flatMap((g) => guestDays(g, start, end))] , edit: { company: editCompany } });
+      return res.status(200).json({ original: original ? { savedAt: original.savedAt, source: original.source } : null, version: wantOriginal ? 'original' : 'current', month, people: [...(people || []).map((p: any) => ({ id: p.id, company: p.company, code: p.employee_code, name: p.full_name, short: shortNames.get(p.assessment_staff_id) || '', designation: p.designation || '', department: p.department || '', joinDate: p.join_date || null, confirmDate: p.confirm_date || null, resignDate: p.resign_date || null })), ...GUEST_DOCTORS.map((g) => ({ id: g.id, company: g.company, code: g.code, name: g.name, short: g.name, designation: g.designation, department: '', joinDate: null, confirmDate: null, resignDate: null }))], days: [...withLeave, ...GUEST_DOCTORS.flatMap((g) => guestDays(g, start, end))] , edit: { company: editCompany } });
     }
     if (req.method === 'POST' && action === 'roster_import') {
       const rows: any[] = Array.isArray(body.rows) ? body.rows.slice(0, 5000) : [];
@@ -2151,10 +2168,14 @@ export async function hrHandler(req: any, res: any) {
       if (existingError) throw existingError;
       const was = new Map((existing || []).map((row: any) => [`${row.employee_id}|${row.work_date}`, String(row.shift)]));
       const toSave: any[] = []; const changed: any[] = []; let same = 0;
+      // A Clinical Admin cannot put a leave code on the roster without a leave application: those days are left out and listed back.
+      const skippedLeave: { code: string; date: string; shift: string }[] = [];
+      const applications = isHrUser ? [] : await leaveApplications(db, staffIds, dates[0], dates[dates.length - 1]);
       for (const row of out) {
         const before = was.get(`${row.employee_id}|${row.work_date}`);
+        if (before !== undefined && newCode(before) === newCode(row.shift)) { same++; continue; }
+        if (!isHrUser && ROSTER_LEAVE_CODES.has(row.shift) && !leaveApplied(applications, row.employee_id, row.work_date, row.shift)) { const who: any = personById.get(row.employee_id); skippedLeave.push({ code: String(who?.employee_code || ''), date: row.work_date, shift: row.shift }); continue; }
         if (before === undefined) toSave.push(row);
-        else if (newCode(before) === newCode(row.shift)) same++;
         else { toSave.push(row); changed.push({ employee_id: row.employee_id, date: row.work_date, from: before, to: row.shift }); }
       }
       // A Clinical Admin cannot change days that fall in a payroll month already locked (HR can, as before).
@@ -2171,7 +2192,7 @@ export async function hrHandler(req: any, res: any) {
         const { error: auditError } = await db.from('hr_audit').insert([...perPerson].map(([employee_id, days]) => ({ employee_id, action: 'roster', changes: { ...days, roster_reason: ['', body.source === 'pdf' ? 'PDF upload' : body.source === 'text' ? 'Pasted schedule' : 'CSV upload'] }, changed_by: user.id })));
         if (auditError) throw auditError;
       }
-      return res.status(200).json({ success: true, saved: toSave.length, added: toSave.length - changed.length, changed: changed.length, same });
+      return res.status(200).json({ success: true, saved: toSave.length, added: toSave.length - changed.length, changed: changed.length, same, skippedLeave });
     }
 
     // Fills blank profile details from the staff records read off Infotech (a file per company: { company, staff: [...] }).
@@ -2999,6 +3020,7 @@ export async function hrHandler(req: any, res: any) {
       if (!person) throw fail(404, 'Profile not found.');
       // The Clinical Admin office (no HR access) changes only clinic assistants and clinical admin of its own branch, never doctors or other branches.
       if (profile.role !== 'super_admin' && !access.includes('hr') && (!(/\b(DR|DOCTOR)\b/i.test(String(person.designation || '')) ? access.includes('coo') : CLINICAL_ROSTER_STAFF.test(String(person.designation || ''))) || (!access.includes('coo') && person.company !== await clinicalCompany(db, user.id)))) throw fail(403, NOT_AUTHORIZED);
+      if (profile.role !== 'super_admin' && !access.includes('hr') && ROSTER_LEAVE_CODES.has(shift) && !leaveApplied(await leaveApplications(db, [employeeId], date, date), employeeId, date, shift)) throw fail(400, `${shift} can only be put on the roster after the staff member has applied for that leave. Ask them to apply in Leave; the roster then shows it by itself.`);
       await assertPayrollOpen(db, employeeId, date);
       if (todayMY() >= `${date.slice(0, 7)}-01`) await keepRosterOriginal(db, user.id, date.slice(0, 7));
       const { data: before, error: beforeError } = await db.from('hr_roster').select('shift').eq('employee_id', employeeId).eq('work_date', date).maybeSingle();

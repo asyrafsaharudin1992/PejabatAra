@@ -13,13 +13,14 @@ import { Pager, usePaged } from './Pager';
 import { PrintPage, PrintPortal } from './PrintPortal';
 import { usePrintSheet } from './IncentiveSheet';
 import { HRRosterDraft } from './HRRosterDraft';
+import { skippedLeaveNote } from './lib/rosterLeave';
 
 // Office HR: the duty roster by month, for staff and for doctors, as a table (one row per person and one column per day)
 // or as a calendar. Leave is counted on the days marked as working here; a date with no roster falls back to the
 // person's usual working weekdays.
 const API = '/api/status?resource=hr';
 type Person = { id: string; company: string; code: string; name: string; short?: string; designation: string; department?: string; joinDate?: string | null; confirmDate?: string | null; resignDate?: string | null };
-type Day = { id: string; date: string; shift: string; works: boolean; note: string; auto?: boolean };
+type Day = { id: string; date: string; shift: string; works: boolean; note: string; auto?: boolean; pending?: boolean; half?: string };
 
 async function api(query: string, body?: unknown) {
   const response = await officeFetch(`${API}&${query}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
@@ -49,7 +50,9 @@ const staffState = (person: Person): { label: string; bar: string; tag: string }
 };
 // "AHMAD SYAFIQ BIN SO'IB" becomes "Syafiq": the first name that is not a common first word.
 export const guessName = (name: string) => { const words = name.split(/\s+/).filter(Boolean); const word = words.find((item) => !/^(AHMAD|MOHAMAD|MUHAMAD|MUHAMMAD|MOHD|NUR|NURUL|SITI)$/i.test(item)) || words[0] || ''; return word.charAt(0) + word.slice(1).toLowerCase(); };
-const isLeave = (day: Day) => !day.works && ['AL', 'UPL', 'MC', 'ML', 'EL', 'HOSP', 'MATN', 'MARRG'].includes(day.shift);
+const isLeave = (day: Day) => !day.works && ['AL', 'UPL', 'MC', 'ML', 'EL', 'HOSP', 'MATN', 'MARRG', 'HAJUMR'].includes(day.shift);
+// The small line under a code: a leave still waiting for approval, or a half day of leave on a working shift.
+const leaveMark = (day?: Day) => day?.half ? `½ ${day.half}${day.pending ? ' pending' : ''}` : day?.pending ? 'pending' : '';
 const isOffice = (shift: string) => ['OH', 'AM-6', 'AM-5'].includes(shift);
 // Colour by what the day is: a day shift, a night shift, office hours, a rest day, leave, a public holiday, or not yet scheduled.
 const shiftTone = (shift: string) => shift === 'PM' ? 'bg-amber-100 text-amber-900' : isOffice(shift) ? 'bg-sky-100 text-sky-900' : 'bg-emerald-100 text-emerald-900';
@@ -110,7 +113,10 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
   const [notice, setNotice] = useState('');
   type Change = { at: string; by: string; name: string; company: string; code: string; date: string; from: string; to: string; reason: string };
   const [log, setLog] = useState<Change[]>([]);
-  const logPage = usePaged<Change>(log, 10, month);
+  // One save (a paste, an upload or a fill) is one line for each staff member; its days open underneath.
+  const logGroups = [...log.reduce((map, item) => { const key = [item.at, item.by, item.company, item.code, item.reason].join('|'); map.set(key, [...(map.get(key) || []), item]); return map; }, new Map<string, Change[]>()).values()].map((items) => [...items].sort((a, b) => a.date.localeCompare(b.date)));
+  const logPage = usePaged<Change[]>(logGroups, 10, month);
+  const [showLog, setShowLog] = useState(false);
   // The day being changed on screen, with the new code and the optional reason.
   const [edit, setEdit] = useState<{ person: Person; date: string; day?: Day; shift: string; reason: string; saving: boolean } | null>(null);
   const load = () => { setData(null); api(`action=roster&month=${month}`).then((result) => { if (result.error) throw new Error(result.error); setData(result); }).catch((cause: Error) => { setData({ people: [], days: [] }); onError(cause.message); }); };
@@ -140,7 +146,7 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
       if (!rows.length) throw new Error('No roster rows found. Use the columns: company, code, date, shift.');
       const result = await api('action=roster_import', { rows });
       if (result.error) throw new Error(result.error);
-      setNotice(result.saved ? `Roster uploaded: ${result.added} new day${result.added === 1 ? '' : 's'}, ${result.changed} changed, ${result.same} already the same.${result.changed ? ' The changed days are in the change log below.' : ''}` : `Nothing to change: all ${result.same} days in the file are already the same.`); load();
+      setNotice((result.saved ? `Roster uploaded: ${result.added} new day${result.added === 1 ? '' : 's'}, ${result.changed} changed, ${result.same} already the same.${result.changed ? ' The changed days are in the change log below.' : ''}` : result.skippedLeave?.length ? 'Nothing was saved.' : `Nothing to change: all ${result.same} days in the file are already the same.`) + skippedLeaveNote(result.skippedLeave)); load();
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to import the roster.'); }
   };
 
@@ -192,7 +198,7 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
   return <div className="mx-auto max-w-[1500px] space-y-5">
     {printing && <PrintPortal margin={8}>{printPages.map((page, index) => <PrintPage key={index}><div className="cv-fit roster-print">
       <header><img src="/ara-logo.png" alt="Klinik ARA 24 Jam" /><div><p>KLINIK ARA 24 JAM · HUMAN RESOURCES</p><h1>Duty Roster · {monthName(month)}</h1><p>{company || 'KJ and SK'} · {group === 'doctors' ? 'Doctors' : 'Staff'} · {codes === 'new' ? 'AraOffice codes' : 'Infotech codes'} · Page {index + 1} of {printPages.length}</p></div></header>
-      <table className="no-stack"><colgroup><col style={{ width: '42mm' }} />{dates.map((date) => <col key={date} />)}</colgroup><thead><tr><th>Staff</th>{dates.map((date) => <th key={date}>{WEEKDAY[new Date(`${date}T00:00:00`).getDay()]}<br />{Number(date.slice(8))}</th>)}</tr></thead><tbody>{page.map((person) => <tr key={person.id}><th>{person.name}<small>{person.company} · {person.code}</small></th>{dates.map((date) => { const day = byPerson.get(person.id)?.get(date); return <td key={date} className={cellTone(day && { ...day, shift: shown(day.shift) })}>{day ? shown(day.shift) : '·'}</td>; })}</tr>)}</tbody></table>
+      <table className="no-stack"><colgroup><col style={{ width: '42mm' }} />{dates.map((date) => <col key={date} />)}</colgroup><thead><tr><th>Staff</th>{dates.map((date) => <th key={date}>{WEEKDAY[new Date(`${date}T00:00:00`).getDay()]}<br />{Number(date.slice(8))}</th>)}</tr></thead><tbody>{page.map((person) => <tr key={person.id}><th>{person.name}<small>{person.company} · {person.code}</small></th>{dates.map((date) => { const day = byPerson.get(person.id)?.get(date); return <td key={date} className={cellTone(day && { ...day, shift: shown(day.shift) })}>{day ? shown(day.shift) : '·'}{leaveMark(day) && <small>{leaveMark(day)}</small>}</td>; })}</tr>)}</tbody></table>
       {index === printPages.length - 1 && Object.keys(printNotes).length > 0 && <div className="roster-notes">{(Object.entries(printNotes) as [string, RosterNotes][]).map(([place, notes]) => <div key={place}>
         {noteLines(notes.request).length > 0 && <><b>REQUEST STAFF {monthName(month).toUpperCase()}{Object.keys(printNotes).length > 1 ? ` (${place})` : ''}</b>{noteLines(notes.request).map((line, at) => <span key={at}>{line}</span>)}</>}
         {noteLines(notes.remarks).length > 0 && <><b>REMARKS{Object.keys(printNotes).length > 1 ? ` (${place})` : ''}</b>{noteLines(notes.remarks).map((line, at) => <span key={at}>{line}</span>)}</>}
@@ -240,7 +246,7 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
           <thead><tr><th className="sticky left-0 z-10 min-w-[110px] bg-white px-3 py-2 text-left sm:min-w-[210px] text-[11px] font-semibold uppercase tracking-wider text-slate-400">{group === 'doctors' ? 'Doctor' : 'Staff'}</th>{dates.map((date) => { const day = new Date(`${date}T00:00:00`).getDay(); return <th key={date} className={`min-w-[46px] rounded-t-lg px-1 py-2 text-center font-semibold ${date === today ? 'bg-[#0b587b] text-white' : day === 0 || day === 6 ? 'bg-slate-50 text-[#0b587b]' : 'text-slate-500'}`}>{WEEKDAY[day]}<br />{Number(date.slice(8))}</th>; })}</tr></thead>
           <tbody>{people.map((person) => <tr key={person.id}>
             <td className={`sticky left-0 z-10 border-t border-slate-100 bg-white px-3 py-2 ${group === 'doctors' ? '' : staffState(person)?.bar || ''}`}><p className="max-w-[200px] truncate text-[13px] font-semibold text-slate-800" title={person.name}>{label(person)}</p><p className="text-[10px] text-slate-400">{person.company} · {person.code}{group !== 'doctors' && (() => { const state = staffState(person); return state && state.label !== 'Permanent' ? <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${state.tag}`}>{state.label}</span> : null; })()}</p></td>
-            {dates.map((date) => { const day = byPerson.get(person.id)?.get(date); return <td key={date} className="border-t border-slate-100 p-0.5"><button type="button" onClick={() => startEdit(person, date, day)} title={day ? `${person.name} · ${date} · ${shown(day.shift)}${shown(day.shift) !== day.shift ? ` (Infotech ${day.shift})` : ''}${day.works ? '' : ' (not a working day)'}${day.auto ? ' · from the profile (not saved in the roster)' : ''}` : 'No roster'} className={`grid h-9 w-full cursor-pointer place-items-center rounded-md px-0.5 text-[11px] font-bold transition hover:ring-2 hover:ring-[#0b587b]/40 ${cellTone(day && { ...day, shift: shown(day.shift) })}${day?.auto ? ' opacity-60' : ''}`}>{day ? shown(day.shift) : '·'}</button></td>; })}
+            {dates.map((date) => { const day = byPerson.get(person.id)?.get(date); return <td key={date} className="border-t border-slate-100 p-0.5"><button type="button" onClick={() => startEdit(person, date, day)} title={day ? `${person.name} · ${date} · ${shown(day.shift)}${shown(day.shift) !== day.shift ? ` (Infotech ${day.shift})` : ''}${day.works ? '' : ' (not a working day)'}${day.auto ? ' · from the profile (not saved in the roster)' : ''}${day.pending !== undefined ? ` · ${day.note}` : ''}` : 'No roster'} className={`grid h-9 w-full cursor-pointer place-items-center rounded-md px-0.5 text-[11px] font-bold transition hover:ring-2 hover:ring-[#0b587b]/40 ${cellTone(day && { ...day, shift: shown(day.shift) })}${day?.auto ? ' opacity-60' : ''}`}>{day ? <span className="leading-none">{shown(day.shift)}{leaveMark(day) && <small className="block text-[8px] font-semibold">{leaveMark(day)}</small>}</span> : '·'}</button></td>; })}
           </tr>)}</tbody>
         </table> :
         <div className="sm:min-w-[760px]">
@@ -254,7 +260,7 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
                 const chosen = picked === date; const total = here.shifts.reduce((sum, [, who]) => sum + who.length, 0) + here.leave.length;
                 return <button key={date} type="button" onClick={() => selected ? startEdit(selected, date, own) : setPicked(picked === date ? '' : date)} aria-pressed={chosen} aria-label={`${date}, ${total} on the roster`} className={`relative flex aspect-square flex-col items-center justify-between rounded-2xl border p-1.5 text-xs transition active:scale-95 ${chosen ? 'border-[#001F3F] bg-[#001F3F] font-bold text-white shadow-md ring-2 ring-sky-300' : date === today ? 'border-sky-300 bg-white text-slate-800' : 'border-slate-100 bg-white text-slate-800'}`}>
                   <span className="self-start text-[11px] font-medium leading-none">{Number(date.slice(8))}</span>
-                  {selected ? <span className={`mb-0.5 rounded px-1 text-[9px] font-bold leading-4 ${own ? cellTone({ ...own, shift: shown(own.shift) }) : 'text-slate-300'}`}>{own ? shown(own.shift) : '·'}</span>
+                  {selected ? <span className={`mb-0.5 rounded px-1 text-[9px] font-bold leading-4 ${own ? cellTone({ ...own, shift: shown(own.shift) }) : 'text-slate-300'}`}>{own ? `${shown(own.shift)}${leaveMark(own) ? '*' : ''}` : '·'}</span>
                     : total > 0 && <span className="flex items-center justify-center gap-0.5">{here.shifts.slice(0, 3).map(([shift]) => <i key={shift} className={`h-1.5 w-1.5 rounded-full ${shift === 'PM' ? 'bg-amber-400' : isOffice(shift) ? 'bg-sky-400' : 'bg-emerald-400'}`} />)}{here.leave.length > 0 && <i className="h-1.5 w-1.5 rounded-full bg-rose-400" />}<b className="ml-0.5 text-[8px] font-mono opacity-70">{total}</b></span>}
                 </button>;
               })}
@@ -267,9 +273,9 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
               const here = onDate(date); const own = selected ? byPerson.get(selected.id)?.get(date) : undefined; const weekend = [0, 6].includes(new Date(`${date}T00:00:00`).getDay());
               return <button key={date} onClick={() => selected ? startEdit(selected, date, own) : setPicked(picked === date ? '' : date)} title={selected && (!readOnly || canEdit) ? 'Click to change this day' : undefined} className={`flex min-h-[88px] flex-col items-stretch justify-start break-words border-b border-r border-slate-200 p-1 text-left align-top ${picked === date ? 'bg-sky-50 ring-2 ring-inset ring-[#0b587b]' : weekend ? 'bg-slate-50 hover:bg-slate-100' : 'bg-white hover:bg-slate-50'}`}>
                 <span className={`mb-0.5 inline-grid h-5 w-5 place-items-center rounded-full text-xs font-semibold ${date === today ? 'bg-[#0b587b] text-white' : 'text-slate-600'}`}>{Number(date.slice(8))}</span>
-                {selected ? <p className={`mt-1 grid h-9 place-items-center rounded-lg text-sm font-bold ${cellTone(own && { ...own, shift: shown(own.shift) })}`}>{own ? shown(own.shift) : '·'}</p> : <div className="space-y-0.5">
+                {selected ? <p className={`mt-1 grid h-9 place-items-center rounded-lg text-sm font-bold ${cellTone(own && { ...own, shift: shown(own.shift) })}`}>{own ? `${shown(own.shift)}${leaveMark(own) ? ` (${leaveMark(own)})` : ''}` : '·'}</p> : <div className="space-y-0.5">
                   {here.shifts.map(([shift, who]) => <p key={shift} className={`truncate rounded px-1 py-0.5 text-[10px] font-semibold leading-tight ${shiftTone(shift)}`}><span className="font-bold">{shift}</span> {who.map((person) => shortName(person)).join(', ')}</p>)}
-                  {here.leave.length > 0 && <p className="truncate rounded bg-rose-100 px-1 py-0.5 text-[10px] font-semibold leading-tight text-rose-800"><span className="font-bold">Leave</span> {here.leave.map((person) => shortName(person)).join(', ')}</p>}
+                  {here.leave.length > 0 && <p className="truncate rounded bg-rose-100 px-1 py-0.5 text-[10px] font-semibold leading-tight text-rose-800"><span className="font-bold">Leave</span> {here.leave.map((person) => `${shortName(person)}${byPerson.get(person.id)?.get(date)?.pending ? ' (pending)' : ''}`).join(', ')}</p>}
                 </div>}
               </button>;
             })}
@@ -278,7 +284,7 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
             <p className="font-semibold">{new Date(`${picked}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}<span className="ml-2 text-xs font-normal text-slate-400">Click a name to change that person's day</span></p>
             {!detail.shifts.length && !detail.leave.length ? <p className="mt-1 text-slate-500">Nobody on the roster.</p> : <ul className="mt-3 space-y-2">
               {detail.shifts.map(([shift, who]) => <li key={shift} className="flex items-baseline gap-3"><span className={`w-14 shrink-0 rounded-md px-1 py-0.5 text-center text-xs font-bold ${shiftTone(shift)}`}>{shift}</span><span className="flex flex-wrap gap-1.5">{who.map((person) => <button key={person.id} type="button" onClick={() => startEdit(person, picked, byPerson.get(person.id)?.get(picked))} title="Click to change this day" className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-[#e9f6fb] hover:ring-[#0b587b]/40">{label(person)}</button>)}</span></li>)}
-              {detail.leave.length > 0 && <li className="flex items-baseline gap-3"><span className="w-14 shrink-0 rounded-md bg-rose-100 px-1 py-0.5 text-center text-xs font-bold text-rose-800">Leave</span><span className="flex flex-wrap gap-1.5">{detail.leave.map((person) => <button key={person.id} type="button" onClick={() => startEdit(person, picked, byPerson.get(person.id)?.get(picked))} title="Click to change this day" className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-[#e9f6fb] hover:ring-[#0b587b]/40">{label(person)}</button>)}</span></li>}
+              {detail.leave.length > 0 && <li className="flex items-baseline gap-3"><span className="w-14 shrink-0 rounded-md bg-rose-100 px-1 py-0.5 text-center text-xs font-bold text-rose-800">Leave</span><span className="flex flex-wrap gap-1.5">{detail.leave.map((person) => <button key={person.id} type="button" onClick={() => startEdit(person, picked, byPerson.get(person.id)?.get(picked))} title="Click to change this day" className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-[#e9f6fb] hover:ring-[#0b587b]/40">{label(person)} <small className="text-slate-400">{byPerson.get(person.id)?.get(picked)?.shift}{byPerson.get(person.id)?.get(picked)?.pending ? ' · pending' : ''}</small></button>)}</span></li>}
             </ul>}
           </div>}
         </div>}
@@ -298,10 +304,12 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
       </div>
     </div>}
     {!phone && <section className={`${card} space-y-3`}>
-      <h3 className="font-semibold">Changes made on screen · {monthName(month)}</h3>
+      <button type="button" onClick={() => setShowLog(!showLog)} aria-expanded={showLog} className="flex w-full items-center justify-between gap-3 text-left"><h3 className="font-semibold">Changes made on screen · {monthName(month)}{log.length > 0 && <span className="ml-2 text-xs font-normal text-slate-400">{logGroups.length} change{logGroups.length === 1 ? '' : 's'}</span>}</h3><span className="text-sm font-semibold text-[#0b587b]">{showLog ? 'Hide' : 'Show'}</span></button>
+      {showLog && <>
       {!log.length ? <p className="text-sm text-slate-500">No changes yet. Click a day in the table to change it; each change is recorded here.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-xs"><thead><tr className="text-[10px] font-bold uppercase tracking-wider text-slate-400"><th className="py-2 pr-3">When</th><th className="pr-3">Changed by</th><th className="pr-3">Staff</th><th className="pr-3">Date</th><th className="pr-3">Change</th><th>Reason</th></tr></thead>
-        <tbody>{logPage.rows.map((item, index) => <tr key={index} className="border-t border-slate-100"><td className="py-2 pr-3 whitespace-nowrap text-slate-500">{new Date(item.at).toLocaleString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td className="pr-3">{item.by || 'Someone'}</td><td className="pr-3"><span className="font-semibold text-slate-800">{item.name}</span> <span className="text-slate-400">{item.company} · {item.code}</span></td><td className="pr-3 whitespace-nowrap">{item.date}</td><td className="pr-3 whitespace-nowrap font-mono font-bold text-[#0b587b]">{item.from ? newCode(item.from) : 'none'} → {item.to || 'none'}</td><td className="text-slate-600">{item.reason || '—'}</td></tr>)}</tbody></table></div>}
+        <tbody>{logPage.rows.map((items) => { const item = items[0], last = items[items.length - 1]; const day = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); const change = (row: Change) => `${row.from ? newCode(row.from) : 'none'} → ${row.to || 'none'}`; return <tr key={`${item.at}|${item.code}|${item.date}`} className="border-t border-slate-100 align-top"><td className="py-2 pr-3 whitespace-nowrap text-slate-500">{new Date(item.at).toLocaleString('en-GB', { timeZone: 'Asia/Kuala_Lumpur', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td className="py-2 pr-3">{item.by || 'Someone'}</td><td className="py-2 pr-3"><span className="font-semibold text-slate-800">{item.name}</span> <span className="text-slate-400">{item.company} · {item.code}</span></td><td className="py-2 pr-3 whitespace-nowrap">{items.length === 1 ? day(item.date) : `${day(item.date)} – ${day(last.date)}`}</td><td className="py-2 pr-3 whitespace-nowrap font-mono font-bold text-[#0b587b]">{items.length === 1 ? change(item) : <details><summary className="cursor-pointer">{items.length} days</summary><ul className="mt-1 space-y-0.5">{items.map((row) => <li key={row.date}>{day(row.date)}: {change(row)}</li>)}</ul></details>}</td><td className="py-2 text-slate-600">{item.reason || '—'}</td></tr>; })}</tbody></table></div>}
       <Pager page={logPage.page} pages={logPage.pages} total={logPage.total} onPage={logPage.setPage} />
+      </>}
     </section>}
     <section className={`${card} space-y-4`}>
       <h3 className="font-semibold">What the codes mean</h3>

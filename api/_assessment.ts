@@ -419,7 +419,7 @@ export async function leaveAction(req: any, res: any, db: any, staff: { id: stri
     const ids = team.map((person: any) => person.id);
     const [rosterRead, leaveRead] = ids.length ? await Promise.all([
       db.from('hr_roster').select('employee_id,work_date,shift,works').in('employee_id', ids).gte('work_date', start).lte('work_date', end).limit(8000),
-      db.from('hr_leave_requests').select('employee_id,leave_type,start_date,end_date,half_day').in('employee_id', ids).eq('status', 'approved').lte('start_date', end).gte('end_date', start).limit(2000),
+      db.from('hr_leave_requests').select('employee_id,leave_type,start_date,end_date,half_day,status').in('employee_id', ids).in('status', ['pending', 'supervisor_approved', 'approved']).lte('start_date', end).gte('end_date', start).limit(2000),
     ]) : [{ data: [], error: null }, { data: [], error: null }];
     if (rosterRead.error) throw rosterRead.error;
     if (leaveRead.error) throw leaveRead.error;
@@ -444,7 +444,7 @@ export async function leaveAction(req: any, res: any, db: any, staff: { id: stri
           else days.push({ date, shift: weekday === 6 ? 'OFF' : 'REST', works: false });
         }
       }
-      out.push({ id: person.id, name: person.full_name, code: person.employee_code, designation: person.designation || '', doctor, days, leave: (leaveRead.data || []).filter((row: any) => row.employee_id === person.id).map((row: any) => ({ type: row.leave_type, start: row.start_date, end: row.end_date, half: row.half_day })) });
+      out.push({ id: person.id, name: person.full_name, code: person.employee_code, designation: person.designation || '', doctor, days, leave: (leaveRead.data || []).filter((row: any) => row.employee_id === person.id).map((row: any) => ({ type: row.leave_type, start: row.start_date, end: row.end_date, half: row.half_day, pending: row.status !== 'approved' })) });
     }
     out.sort((a, b) => Number(b.doctor) - Number(a.doctor) || a.code.localeCompare(b.code));
     return res.status(200).json({ month, today, companies: access.companies, company, people: out });
@@ -457,7 +457,7 @@ export async function leaveAction(req: any, res: any, db: any, staff: { id: stri
     const start = `${month}-01`, end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10);
     const [{ data: days, error }, { data: leave, error: leaveError }] = await Promise.all([
       db.from('hr_roster').select('work_date,shift,works').eq('employee_id', me.id).gte('work_date', start).lte('work_date', end).limit(100),
-      db.from('hr_leave_requests').select('leave_type,start_date,end_date,half_day').eq('employee_id', me.id).eq('status', 'approved').lte('start_date', end).gte('end_date', start).limit(100),
+      db.from('hr_leave_requests').select('leave_type,start_date,end_date,half_day,status').eq('employee_id', me.id).in('status', ['pending', 'supervisor_approved', 'approved']).lte('start_date', end).gte('end_date', start).limit(100),
     ]);
     if (error) throw error;
     if (leaveError) throw leaveError;
@@ -479,7 +479,7 @@ export async function leaveAction(req: any, res: any, db: any, staff: { id: stri
       else if (weekday >= 1 && weekday <= 5) rows.push({ date, shift: usual, works: true });
       else rows.push({ date, shift: weekday === 6 ? 'OFF' : 'REST', works: false });
     }
-    return res.status(200).json({ month, today, workDays, days: rows, leave: (leave || []).map((row: any) => ({ type: row.leave_type, start: row.start_date, end: row.end_date, half: row.half_day })) });
+    return res.status(200).json({ month, today, workDays, days: rows, leave: (leave || []).map((row: any) => ({ type: row.leave_type, start: row.start_date, end: row.end_date, half: row.half_day, pending: row.status !== 'approved' })) });
   }
 
   if (req.method === 'POST' && action === 'leave_apply') {
