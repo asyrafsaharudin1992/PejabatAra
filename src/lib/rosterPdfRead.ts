@@ -96,8 +96,8 @@ export function parseDoctorSheetItems(all: TextItem[]): RosterPdfResult {
         if ([...raw].every((char) => letters.has(char)) && raw.length <= letters.size) for (const letter of raw) add(letter, date, code);
       }
     }
-    // "B AL" in the remark: that doctor is on leave that day (a plan only; the leave itself still follows the leave application).
-    for (const match of remark.matchAll(/\b([A-Z]) (AL|MC|UPL|ML|EL)\b/g)) add(match[1], date, match[2]);
+    // "B AL", "B (AL)", "B* (AL)" or "A, B (AL)" in the remark: those doctors are on leave that day (a plan only; the leave itself still follows the leave application).
+    for (const match of remark.matchAll(/\b((?:[A-Z]\*?\s*,\s*)*[A-Z])\*?(?:\s*\(\s*|\s+)(AL|MC|UPL|ML|EL)\b/g)) for (const letter of match[1].match(/[A-Z]/g) || []) add(letter, date, match[2]);
   }
   const columns = [...people.values()].filter((column) => column.days.length).map((column) => ({ ...column, name: column.name.toUpperCase() }));
   if (!columns.length) throw new Error('No doctor days were found on this sheet.');
