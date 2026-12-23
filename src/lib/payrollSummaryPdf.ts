@@ -5,7 +5,7 @@ import { adjustmentTotals, unpaidDayRate, type Adjustment } from './payrollRun';
 export type SummaryRow = {
   code: string; name: string; company: string; basicSalary: number;
   inputs: { unpaidLeave?: number; unpaidDays?: number; shiftAllowance?: number; otherAllowance?: number; otherDeduction?: number; annualLeaveDeduction?: number; adjustments?: Adjustment[] };
-  out: { basic: number; ot: number; restPh: number; allowances: { amount: number }[]; gross: number; kwspEmployee: number; kwspEmployer: number; socsoEmployee: number; socsoEmployer: number; eisEmployee: number; eisEmployer: number; skbbk: number; hrdf: number; pcb: number; net: number };
+  out: { basic: number; ot: number; restPh: number; allowances: { amount: number }[]; gross: number; kwspEmployee: number; kwspEmployer: number; socsoEmployee: number; socsoEmployer: number; eisEmployee: number; eisEmployer: number; skbbk: number; hrdf: number; pcb: number; net: number; noPay?: number };
 };
 // KJ and SK are two clinics of one company: the company name is the same, and each clinic has its own pages and its own Total.
 const COMPANY_NAME = 'HSO HEALTHCARE SDN BHD';
@@ -17,7 +17,8 @@ const f = (value: number) => (Math.abs(value) < 0.005 ? 0 : value).toFixed(2);
 // One staff line in Infotech's columns. Additions / Deductions lines (back pay, advance and so on) are in the inputs, not in the profile allowances:
 // a Bonus goes in its own column, other additions in Allowance Add, and amounts taken off in Deduction.
 export function summaryLine(row: SummaryRow) {
-  const unpaid = r2((row.inputs.unpaidLeave || 0) + unpaidDayRate(row.basicSalary) * (row.inputs.unpaidDays || 0));
+  // The payslip's own figure: days before a raise are taken at the salary of that date. Worked out from the present salary only where a slip has none.
+  const unpaid = r2(row.out.noPay ?? (row.inputs.unpaidLeave || 0) + unpaidDayRate(row.basicSalary) * (row.inputs.unpaidDays || 0));
   const extra = adjustmentTotals(row.inputs.adjustments), bonus = adjustmentTotals((row.inputs.adjustments || []).filter((item) => item.type === 'Bonus')).add;
   const allow = r2(row.out.allowances.reduce((sum, item) => sum + item.amount, 0) + (row.inputs.otherAllowance || 0) + extra.add - bonus);
   const shift = row.inputs.shiftAllowance || 0;
