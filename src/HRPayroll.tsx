@@ -19,7 +19,7 @@ import { HRPayslips } from './HRPayslips';
 import { MaybankPreview } from './HRIncentiveFinance';
 import { previewStatutory, type FilePreview } from './lib/payrollFilePreview';
 import { SlipChoice, type SlipNo } from './SlipChoice';
-import { adjustmentTotals, calculatePayslip, NO_INPUTS, payPeriod, type PayInputs, type PayStaff, type PayYtd, isFinalPay, withRecalculation } from './lib/payrollRun';
+import { adjustmentTotals, calculatePayslip, NO_INPUTS, payPeriod, type PayInputs, type PayStaff, type PayYtd, isFinalPay, withRecalculation, runMonths } from './lib/payrollRun';
 
 // Payroll room, built a piece at a time: it replaces Infotech's Info-Pay from the November 2026 pay run.
 // Nothing here changes any pay record yet; the list shows what is in place and what is still to come.
@@ -62,8 +62,7 @@ const fmt = (value: number) => value.toLocaleString('en-MY', { minimumFractionDi
 
 function PayRun({ onError }: { onError: (message: string) => void }) {
   const [slip, setSlip] = useState<SlipNo>('2');   // the summary report, PDF and CSV: payslip 2 (worked out again) or payslip 1 (as paid)
-  const [year] = useState(2026);
-  const [month, setMonth] = useState(11);
+  const [{ year, month }, setPeriod] = useState({ year: 2026, month: 11 });
   const [allStaff, setStaff] = useState<RunStaff[] | null>(null);
   // HR picks the branch to run: KJ, SK or both. The table, totals, summary report, OT fill, Save draft and Lock month all follow the choice.
   const [branch, setBranch] = useState<'both' | 'KJ' | 'SK'>('both');
@@ -94,9 +93,9 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
       setInputs(Object.fromEntries(data.staff.map((member: RunStaff) => [member.id, { ...NO_INPUTS, ...(member.payslip?.inputs || {}) }])));
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to load the pay run.'); setStaff([]); }
   };
-  useEffect(() => { void load(); }, [month]);
+  useEffect(() => { void load(); }, [year, month]);
   // A locked month shows what was saved (for October, what Infotech paid), not a fresh calculation.
-  const rows = useMemo(() => (staff || []).map((member) => ({ member, out: member.payslip?.status === 'locked' && member.payslip.result ? { ...calculatePayslip(member, NO_INPUTS, member.ytd, year, month), ...member.payslip.result } as ReturnType<typeof calculatePayslip> : calculatePayslip(member, inputs[member.id] || NO_INPUTS, member.ytd, year, month) })), [staff, inputs, month]);
+  const rows = useMemo(() => (staff || []).map((member) => ({ member, out: member.payslip?.status === 'locked' && member.payslip.result ? { ...calculatePayslip(member, NO_INPUTS, member.ytd, year, month), ...member.payslip.result } as ReturnType<typeof calculatePayslip> : calculatePayslip(member, inputs[member.id] || NO_INPUTS, member.ytd, year, month) })), [staff, inputs, year, month]);
   // A month already in the year-to-date totals (October, from Infotech) is finished and can only be looked at.
   const doneMonth = MONTH_NAMES.findIndex((name) => asOf.toLowerCase().startsWith(name.slice(0, 3).toLowerCase())) + 1;
   const locked = Boolean(staff?.length && (staff.every((member) => member.payslip?.status === 'locked') || (doneMonth > 0 && month <= doneMonth && !comparison)));
@@ -168,11 +167,11 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
   const dmy = (value: string) => value.split('-').reverse().join('/');
   return <section className={card}>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><h3 className="font-semibold">Monthly pay run</h3><p className="mt-0.5 text-xs text-slate-500">Pay period {dmy(period.from)} to {dmy(period.to)} (OT and unpaid leave are counted for these days). Year-to-date totals in from Infotech up to {asOf || 'October 2026'}; each month needs the one before it locked.</p></div>
+      <div><h3 className="font-semibold">Monthly pay run</h3><p className="mt-0.5 text-xs text-slate-500">Pay period {dmy(period.from)} to {dmy(period.to)} (OT and unpaid leave are counted for these days). {year === 2026 ? `Year-to-date totals in from Infotech up to ${asOf || 'October 2026'}` : `Year-to-date totals start again from January ${year}`}; each month needs the one before it locked.</p></div>
       <div className="flex flex-wrap items-center gap-2">
         <select aria-label="Branch" value={branch} onChange={(event) => setBranch(event.target.value as 'both' | 'KJ' | 'SK')} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold"><option value="both">Both · KJ and SK</option><option value="KJ">KJ · Kajang</option><option value="SK">SK · Seri Kembangan</option></select>
         <select aria-label="Staff filter" value={paidShown ? 'all' : 'unpaid'} onChange={(event) => setPaidShown(event.target.value === 'all')} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold"><option value="unpaid">Hide resigned staff paid by final pay</option><option value="all">Show all staff</option></select>
-        <select value={month} onChange={(event) => setMonth(Number(event.target.value))} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold">{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((m) => <option key={m} value={m}>{MONTH_NAMES[m - 1]} {year}</option>)}</select>
+        <select aria-label="Payroll month" value={`${year}-${String(month).padStart(2, '0')}`} onChange={(event) => { const [y, m] = event.target.value.split('-').map(Number); setPeriod({ year: y, month: m }); }} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold">{runMonths().map((item) => <option key={item.key} value={item.key}>{MONTH_NAMES[item.month - 1]} {item.year}</option>)}</select>
         <button type="button" disabled={Boolean(busy) || (!allStaff?.length && !removed.length)} onClick={() => { setPicked(removed.map((person) => person.code)); setRemoveOpen(!removeOpen); }} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b] disabled:opacity-40">Remove names{removed.length ? ` (${removed.length})` : ''}</button>
         <button type="button" onClick={() => setShow(!show)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b]">{show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}{show ? 'Hide amounts' : 'Show amounts'}</button>
       </div>
@@ -218,7 +217,7 @@ function PayRun({ onError }: { onError: (message: string) => void }) {
       <div className="mt-4 overflow-x-auto"><table className="no-stack w-full min-w-[2250px] text-left text-xs">
         <thead><tr className="text-[10px] font-bold uppercase tracking-wider text-slate-400"><th className="sticky left-0 z-10 min-w-[190px] bg-white py-2 pr-3">Staff</th><th className="pr-3 text-right">Basic</th>{FIELDS.map(([, label]) => <th key={label} className="pr-2">{label}</th>)}<th className="pr-3 text-right">Gross</th><th className="pr-3 text-right">KWSP</th><th className="pr-3 text-right">PERKESO</th><th className="pr-3 text-right">EIS</th><th className="pr-3 text-right">SKBBK</th><th className="pr-3 text-right">PCB</th><th className="pr-3 text-right">Net</th><th className="text-right" title="Paid by the employer, 1% of basic pay. Not taken from the staff member's pay.">HRDF<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th><th className="pl-3 text-right" title="Paid by the employer, not taken from the staff member's pay.">KWSP<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th><th className="pl-3 text-right" title="Paid by the employer, not taken from the staff member's pay.">PERKESO<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th><th className="pl-3 text-right" title="Paid by the employer, not taken from the staff member's pay.">EIS<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th><th className="pl-3 text-right" title="Paid by the employer, not taken from the staff member's pay.">Employer total<span className="block text-[9px] font-semibold normal-case tracking-normal text-slate-400">employer</span></th></tr></thead>
         <tbody>{rows.map(({ member, out }) => { const slipLocked = member.payslip?.status === 'locked'; return <tr key={member.id} className="border-t border-slate-100">
-          <td className="sticky left-0 z-10 min-w-[190px] bg-white py-2 pr-3 shadow-[2px_0_0_0_#f1f5f9]"><p className="font-semibold text-[#14233b]">{member.fullName}<PayFlag kind={payFlagOf(member.payslip?.result)} /></p><p className="text-[10px] text-slate-400">{member.employeeCode}{!member.hasYtd && ' · no year-to-date'}{member.status === 'Inactive' && ' · left, final pay'}{slipLocked && (isFinalPay(member.payslip?.result) ? ' · final pay locked, paid separately' : ' · locked')}</p></td>
+          <td className="sticky left-0 z-10 min-w-[190px] bg-white py-2 pr-3 shadow-[2px_0_0_0_#f1f5f9]"><p className="font-semibold text-[#14233b]">{member.fullName}<PayFlag kind={payFlagOf(member.payslip?.result)} /></p><p className="text-[10px] text-slate-400">{member.employeeCode}{year === 2026 && !member.hasYtd && ' · no year-to-date'}{member.status === 'Inactive' && ' · left, final pay'}{slipLocked && (isFinalPay(member.payslip?.result) ? ' · final pay locked, paid separately' : ' · locked')}</p></td>
           <td className="pr-3 text-right">{cell(out.basic)}</td>
           {FIELDS.map(([key]) => <td key={key} className="pr-2"><input type="number" min="0" step="0.01" disabled={slipLocked} value={inputs[member.id]?.[key] || ''} onChange={(event) => setInputs({ ...inputs, [member.id]: { ...(inputs[member.id] || NO_INPUTS), [key]: Number(event.target.value) || 0 } })} className="h-8 w-[74px] rounded-lg border border-slate-200 px-2 text-right disabled:bg-slate-50" /></td>)}
           <td className="pr-3 text-right font-semibold">{cell(out.gross)}</td><td className="pr-3 text-right">{cell(out.kwspEmployee)}</td><td className="pr-3 text-right">{cell(out.socsoEmployee)}</td><td className="pr-3 text-right">{cell(out.eisEmployee)}</td><td className="pr-3 text-right">{cell(out.skbbk)}</td><td className="pr-3 text-right">{cell(out.pcb)}</td><td className="pr-3 text-right font-bold text-[#0b587b]">{cell(out.net)}</td><td className="text-right text-slate-600">{cell(out.hrdf || 0)}</td><td className="pl-3 text-right text-slate-600">{cell(out.kwspEmployer)}</td><td className="pl-3 text-right text-slate-600">{cell(out.socsoEmployer)}</td><td className="pl-3 text-right text-slate-600">{cell(out.eisEmployer)}</td><td className="pl-3 text-right font-semibold text-slate-700">{cell((out.hrdf || 0) + out.kwspEmployer + out.socsoEmployer + out.eisEmployer)}</td>
@@ -262,8 +261,7 @@ function StatutoryPreview({ item, month, company, onClose }: { item: { title: st
 // ---- Finance use: the bank file and the statutory files of a month, one company at a time ---------------------------------------------------
 type FileKind = 'bank' | 'epf' | 'socso' | 'epcb';
 function PayrollFinance({ onError }: { onError: (message: string) => void }) {
-  const [year] = useState(2026);
-  const [month, setMonth] = useState(11);
+  const [{ year, month }, setPeriod] = useState({ year: 2026, month: 11 });
   const [company, setCompany] = useState<'KJ' | 'SK'>('KJ');
   const [valueDate, setValueDate] = useState(`2026-11-26`);
   const [bankSlip, setBankSlip] = useState<SlipNo>('1');   // Maybank: what was paid, unless HR asks for the worked-out-again figures
@@ -273,14 +271,14 @@ function PayrollFinance({ onError }: { onError: (message: string) => void }) {
   const [busy, setBusy] = useState(false), [note, setNote] = useState('');
   const [preview, setPreview] = useState<{ company: string; file: string; csv: string; count: number; total: number; problems: string[] } | null>(null);
   const [statutory, setStatutory] = useState<{ title: string; file: string; content: string; data: FilePreview; problems: string[] } | null>(null);
-  useEffect(() => { setValueDate(`${year}-${String(month).padStart(2, '0')}-26`); }, [month]);
+  useEffect(() => { setValueDate(`${year}-${String(month).padStart(2, '0')}-26`); }, [year, month]);
   // Which company has saved payslips for the month: the files are made from the saved payslips.
   useEffect(() => {
     let live = true; setHave(null); setNote('');
     officeFetch(`${API}&action=payroll_month&year=${year}&month=${month}`).then((response) => response.json()).then((data) => { if (data.error) throw new Error(data.error); if (live) { const out: Record<string, number> = { KJ: 0, SK: 0 }; for (const member of data.staff as RunStaff[]) if (member.payslip) out[member.company] = (out[member.company] || 0) + 1; setHave(out); setAgain((data.staff as RunStaff[]).some((member) => member.payslip?.status === 'locked' && (member.payslip.result as { recalculated?: unknown } | undefined)?.recalculated)); } })
       .catch((cause: Error) => { if (live) { setHave({ KJ: 0, SK: 0 }); onError(cause.message); } });
     return () => { live = false; };
-  }, [month]);
+  }, [year, month]);
   const ready = (have?.[company] || 0) > 0;
   const urlOf = (kind: FileKind) => kind === 'bank' ? `${API}&action=payroll_bank&year=${year}&month=${month}&company=${company}&valueDate=${valueDate}&slip=${bankSlip}` : `${API}&action=payroll_file&kind=${kind}&year=${year}&month=${month}&company=${company}&slip=${fileSlip}`;
   const download = async (kind: FileKind) => {
@@ -305,7 +303,7 @@ function PayrollFinance({ onError }: { onError: (message: string) => void }) {
   return <section className={`${card} space-y-4`}>
     <div className="flex flex-wrap items-center gap-3">
       <div className="mr-auto"><h3 className="text-lg font-semibold">Finance use</h3><p className="text-sm text-slate-500">The Maybank salary file and the KWSP, PERKESO / EIS and ePCB files of a month, for one company at a time. They are made from the <strong>saved</strong> payslips: save the draft in Pay run first.</p></div>
-      <PeriodPicker onChange={(period) => setMonth(Number(period.to.slice(5, 7)))} />
+      <PeriodPicker onChange={(period) => setPeriod({ year: Number(period.to.slice(0, 4)), month: Number(period.to.slice(5, 7)) })} />
       <select aria-label="Company" value={company} onChange={(event) => setCompany(event.target.value as 'KJ' | 'SK')} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold"><option value="KJ">KJ · Kajang</option><option value="SK">SK · Seri Kembangan</option></select>
       {again && <SlipChoice value={bankSlip} onChange={setBankSlip} label="Maybank figures" />}
       {again && <SlipChoice value={fileSlip} onChange={setFileSlip} label="KWSP / PERKESO / ePCB figures" />}

@@ -4,7 +4,7 @@ import { card } from './AssessmentStaff';
 import { downloadBlob } from './lib/downloadBlob';
 import { csvCell } from './lib/hrReportExport';
 import { officeFetch } from './lib/officeApi';
-import { payPeriod } from './lib/payrollRun';
+import { payPeriod, runMonths } from './lib/payrollRun';
 
 // Payroll > Compare: the pay of a month against the month before it, one line for each staff member, with the lines that changed marked and a reason. It reads the SAVED
 // payslips (a draft saved in Pay run, or a locked month), so press Save draft first. October 2026 is what Infotech paid. This is a check that the figures are reasonable:
@@ -65,7 +65,7 @@ function explain(line: Line, year: number, month: number): string[] {
 }
 
 export function HRPayrollCompare({ onError }: { onError: (message: string) => void }) {
-  const [month, setMonth] = useState(11), [year] = useState(2026);
+  const [{ year, month }, setPeriod] = useState({ year: 2026, month: 11 });
   const [lines, setLines] = useState<Line[] | null>(null);
   const [onlyChanged, setOnlyChanged] = useState(true);
   const [show, setShow] = useState(false);
@@ -90,7 +90,7 @@ export function HRPayrollCompare({ onError }: { onError: (message: string) => vo
       setLines(out);
     }).catch((cause: Error) => { if (live) { setLines([]); onError(cause.message); } });
     return () => { live = false; };
-  }, [month]);
+  }, [year, month]);
   // The staff the filters (company, status, search) leave in: the counts below are about these, not about everyone.
   const base = useMemo(() => (lines || []).filter((line) => (!place || line.company === place) && (!state || (state === 'active') === line.active) && (!query.trim() || `${line.name} ${line.code}`.toLowerCase().includes(query.trim().toLowerCase()))), [lines, place, query, state]);
   const shown = useMemo(() => (lines || []).filter((line) => (!place || line.company === place) && (!state || (state === 'active') === line.active) && (!onlyChanged || line.flags.length) && (!query.trim() || `${line.name} ${line.code}`.toLowerCase().includes(query.trim().toLowerCase()))), [lines, onlyChanged, place, query, state]);
@@ -106,7 +106,7 @@ export function HRPayrollCompare({ onError }: { onError: (message: string) => vo
   return <section className={`${card} space-y-4`}>
     <div className="flex flex-wrap items-center gap-3">
       <div className="mr-auto"><h3 className="text-lg font-semibold">Compare with last month</h3><p className="text-sm text-slate-500">{MONTHS[month - 1]} {year} against {MONTHS[before.month - 1]} {before.year}. It reads the <strong>saved</strong> payslips, so press Save draft in Pay run first. October 2026 is what Infotech paid. Lines that changed are marked, with the reason.</p></div>
-      <select aria-label="Month" value={month} onChange={(event) => setMonth(Number(event.target.value))} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold">{[11, 12].map((value) => <option key={value} value={value}>{MONTHS[value - 1]} {year}</option>)}</select>
+      <select aria-label="Month" value={`${year}-${String(month).padStart(2, '0')}`} onChange={(event) => { const [y, m] = event.target.value.split('-').map(Number); setPeriod({ year: y, month: m }); }} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold">{runMonths().filter((item) => item.key >= '2026-11').map((item) => <option key={item.key} value={item.key}>{MONTHS[item.month - 1]} {item.year}</option>)}</select>
       <select aria-label="Company" value={place} onChange={(event) => setPlace(event.target.value)} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">KJ and SK</option><option value="KJ">KJ</option><option value="SK">SK</option></select>
       <select aria-label="Staff status" value={state} onChange={(event) => setState(event.target.value as '' | 'active' | 'left')} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Active and not active</option><option value="active">Active only</option><option value="left">Not active (left) only</option></select>
       <input aria-label="Search staff" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name or code" className="h-10 w-52 rounded-xl border border-slate-200 bg-white px-3 text-sm" />

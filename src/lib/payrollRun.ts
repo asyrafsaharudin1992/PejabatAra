@@ -231,3 +231,9 @@ export function leaverClaimMonths(resignDate: string, today: string) {
 }
 // What the incentive run still has to pay once the part that went out on payslips is taken off.
 export const incentiveStillDue = (nett: number, onPayslips: number) => Math.max(0, money(nett - onPayslips));
+
+// The payroll months HR can choose: January 2026 (the first year held) to December of next year.
+export const runMonths = (now = new Date()) => Array.from({ length: (Math.max(2026, now.getFullYear()) + 1 - 2025) * 12 }, (_, index) => {
+  const year = 2026 + Math.floor(index / 12), month = index % 12 + 1;
+  return { year, month, key: `${year}-${String(month).padStart(2, '0')}` };
+});

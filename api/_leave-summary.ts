@@ -46,7 +46,7 @@ export async function payslipLeave(db: any, employeeId: string, year: number, mo
   }
   const within = (item: any, first: string, last: string) => daysUpTo(item, last, workDays, calendars.get(item)) - daysUpTo(item, shift(first, -1), workDays, calendars.get(item));
   const { data: balances } = await db.from('hr_leave_balances').select('leave_group,balance').eq('employee_id', employeeId).eq('year', year).in('leave_group', ['AL', 'ML']);
-  const live = month >= 11 && year >= 2026;
+  const live = year > 2026 || (year === 2026 && month >= 11);   // from the first month run in AraOffice
   const line = (key: 'al' | 'ml'): LeaveLine => {
     const mine = (requests || []).filter((item: any) => GROUPS[key].includes(item.leave_group));
     const sum = (list: any[], first: string, last: string) => round(list.reduce((total, item) => total + within(item, first, last), 0));

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { officeFetch } from './lib/officeApi';
-import { ADJUSTMENT_TYPES, NO_INPUTS, adjustmentTotals, type Adjustment, type PayInputs } from './lib/payrollRun';
+import { ADJUSTMENT_TYPES, NO_INPUTS, adjustmentTotals, type Adjustment, type PayInputs, runMonths } from './lib/payrollRun';
 import { card } from './AssessmentStaff';
 
 // Payroll > Adjustments: the extra lines for one person in a month, like Infotech's Salary Adjustment (Advance, Director Fee, Incentive, Bonus, Back pay).
@@ -20,8 +20,7 @@ const claimMonthOf = (year: number, month: number) => `${year}-${String(month).p
 const claimLabel = (value: string) => `${MONTHS[Number(value.slice(5)) - 1]} ${value.slice(0, 4)}`;
 
 export function HRPayrollAdjustments({ onError }: { onError: (message: string) => void }) {
-  const [year] = useState(2026);
-  const [month, setMonth] = useState(11);
+  const [{ year, month }, setPeriod] = useState({ year: 2026, month: 11 });
   const [staff, setStaff] = useState<Person[] | null>(null);
   const [lines, setLines] = useState<Record<string, Adjustment[]>>({});
   const [saved, setSaved] = useState<Record<string, string>>({});
@@ -48,7 +47,7 @@ export function HRPayrollAdjustments({ onError }: { onError: (message: string) =
       setLines(next); setSaved(Object.fromEntries(Object.entries(next).map(([id, list]) => [id, JSON.stringify(list)])));
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to load the month.'); setStaff([]); }
   };
-  useEffect(() => { void load(); setClaimMonth(claimMonthOf(year, month)); }, [month]);
+  useEffect(() => { void load(); setClaimMonth(claimMonthOf(year, month)); }, [year, month]);
   const loadClaims = async (value: string) => {
     try { const data = await (await officeFetch(`${API}&action=payroll_incentive&month=${value}`)).json(); if (data.error) throw new Error(data.error); return data.items as Claim[]; }
     catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to read the incentives.'); return null; }
@@ -92,7 +91,7 @@ export function HRPayrollAdjustments({ onError }: { onError: (message: string) =
   return <section className={`${card} space-y-4`}>
     <div className="flex flex-wrap items-end gap-3">
       <div className="min-w-[220px] flex-1"><h2 className="text-lg font-semibold">Adjustments</h2><p className="text-sm text-slate-500">Extra lines for one person in a month: advance, director fee, incentive, bonus or back pay. Use + to add to the pay and - to take off. They appear on the payslip and in Pay run. Back pay is contributed (KWSP, PERKESO, EIS) like salary; use Net correction for a nett difference whose contributions were already filed.</p></div>
-      <label className="text-xs font-bold text-slate-600">Month<select aria-label="Month" value={month} onChange={(event) => setMonth(Number(event.target.value))} className={`${field} mt-1 block h-10`}>{MONTHS.map((name, index) => index + 1 >= 11 || index + 1 === month ? <option key={name} value={index + 1}>{name} {year}</option> : null)}</select></label>
+      <label className="text-xs font-bold text-slate-600">Month<select aria-label="Month" value={`${year}-${String(month).padStart(2, '0')}`} onChange={(event) => { const [y, m] = event.target.value.split('-').map(Number); setPeriod({ year: y, month: m }); }} className={`${field} mt-1 block h-10`}>{runMonths().filter((item) => item.key >= '2026-11' || item.key === `${year}-${String(month).padStart(2, '0')}`).map((item) => <option key={item.key} value={item.key}>{MONTHS[item.month - 1]} {item.year}</option>)}</select></label>
       <button type="button" disabled={busy === 'sync' || !staff?.length} onClick={() => void sync()} title="Records the incentives marked as paid for the chosen month's claims on that month's payslips (also when locked)" className="h-10 rounded-xl bg-[#0b587b] px-4 text-sm font-bold text-white disabled:opacity-50">{busy === 'sync' ? 'Syncing…' : 'Sync with incentives'}</button>
       <button type="button" onClick={() => setViewing(!viewing)} className="h-10 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0b587b]">{viewing ? 'Hide incentives' : 'View incentives'}</button>
       <input aria-label="Search staff" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or code" className={`${field} h-10 w-56`} />

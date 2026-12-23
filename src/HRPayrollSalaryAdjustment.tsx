@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Plus, Trash2 } from 'lucide-react';
 import { officeFetch } from './lib/officeApi';
-import { ADJUSTMENT_TYPES, NO_INPUTS, adjustmentTotals, calculatePayslip, finalPayValueDate, isFinalPay, leftInPeriod, payPeriod, proratedSalary, type Adjustment, type PayInputs, type PayStaff, type PayYtd } from './lib/payrollRun';
+import { ADJUSTMENT_TYPES, NO_INPUTS, adjustmentTotals, calculatePayslip, finalPayValueDate, isFinalPay, leftInPeriod, payPeriod, proratedSalary, type Adjustment, type PayInputs, type PayStaff, type PayYtd, runMonths } from './lib/payrollRun';
 import { card } from './AssessmentStaff';
 import { PayFlag, payFlagOf } from './PayFlag';
 import { FinalPay, LeaversReport } from './HRFinalPay';
@@ -25,8 +25,7 @@ function Row({ label, children, strong = false }: { label: string; children?: Re
 }
 
 export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: string) => void }) {
-  const [year] = useState(2026);
-  const [month, setMonth] = useState(11);
+  const [{ year, month }, setPeriod] = useState({ year: 2026, month: 11 });
   const [staff, setStaff] = useState<Person[] | null>(null);
   const [id, setId] = useState('');
   const [inputs, setInputs] = useState<PayInputs>(NO_INPUTS);
@@ -47,7 +46,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
       if (pick) { setId(pick.id); setInputs({ ...NO_INPUTS, ...(pick.payslip?.inputs || {}) }); }
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to load the month.'); setStaff([]); }
   };
-  useEffect(() => { void load(); }, [month]);
+  useEffect(() => { void load(); }, [year, month]);
   const leavers = (staff || []).filter((person) => leftInPeriod(person.resignDate, year, month));
   // A leaver is done once their payslip for the month is locked (as final pay, or with the month).
   const waiting = leavers.filter((person) => person.payslip?.status !== 'locked').length;
@@ -62,7 +61,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
     if (!person) return null;
     const fresh = calculatePayslip(person, locked ? NO_INPUTS : inputs, person.ytd, year, month);
     return locked && person.payslip?.result ? { ...fresh, ...person.payslip.result } as typeof fresh : fresh;
-  }, [person, inputs, locked, month]);
+  }, [person, inputs, locked, year, month]);
   const dirty = person ? JSON.stringify({ ...NO_INPUTS, ...(person.payslip?.inputs || {}) }) !== JSON.stringify(inputs) : false;
   const set = (patch: Partial<PayInputs>) => setInputs((current) => ({ ...current, ...patch }));
   const num = (key: keyof PayInputs) => (event: ChangeEvent<HTMLInputElement>) => set({ [key]: Number(event.target.value) || 0 } as Partial<PayInputs>);
@@ -121,7 +120,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
   return <section className={`${card} space-y-4`}>
     <div className="flex flex-wrap items-end gap-3">
       <div className="min-w-[220px] flex-1"><h2 className="text-lg font-semibold">Salary adjustment</h2><p className="text-sm text-slate-500">One person's pay for the month on one screen, like Infotech. Change the figures and the totals follow; press <b>Update</b> to save. Press <b>Show amounts</b> first (the figures are private).</p></div>
-      <label className="text-xs font-bold text-slate-600">Month<select aria-label="Month" value={month} onChange={(event) => setMonth(Number(event.target.value))} className={`${field} mt-1 block h-10`}>{MONTHS.map((name, index) => <option key={name} value={index + 1}>{name} {year}</option>)}</select></label>
+      <label className="text-xs font-bold text-slate-600">Month<select aria-label="Month" value={`${year}-${String(month).padStart(2, '0')}`} onChange={(event) => { const [y, m] = event.target.value.split('-').map(Number); setPeriod({ year: y, month: m }); }} className={`${field} mt-1 block h-10`}>{runMonths().map((item) => <option key={item.key} value={item.key}>{MONTHS[item.month - 1]} {item.year}</option>)}</select></label>
       <button type="button" onClick={() => setShow(!show)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-[#0b587b]">{show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}{show ? 'Hide amounts' : 'Show amounts'}</button>
     </div>
     <div className="flex flex-wrap items-center gap-2">
@@ -131,7 +130,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
       <select aria-label="Staff" value={id} onChange={(event) => choose((staff || []).find((item) => item.id === event.target.value))} className={`${field} h-10 min-w-[260px] flex-1`}>{list.map((item) => <option key={item.id} value={item.id}>{leftInPeriod(item.resignDate, year, month) && item.payslip?.status === 'locked' ? '✓ ' : ''}{payFlagOf(item.payslip?.result) ? '⚑ ' : ''}{item.employeeCode} · {item.fullName}</option>)}</select>
       <button type="button" aria-pressed={leaversOnly} onClick={() => { const next = !leaversOnly; setLeaversOnly(next); if (next && leavers.length && !leavers.some((item) => item.id === id)) choose(leavers[0]); }} className={`h-10 rounded-xl border px-3 text-sm font-semibold ${leaversOnly ? 'border-rose-600 bg-rose-600 text-white' : 'border-slate-200 bg-white text-rose-700'}`}>Resigned this period ({leavers.length}){leavers.length > 0 && ` · ${waiting ? `${waiting} not locked` : 'all locked'}`}</button>
     </div>
-    {leaversOnly && leavers.length > 0 && <LeaversReport key={`${month}-${leavers.map((item) => item.id).join()}`} year={year} month={month} monthName={MONTHS[month - 1]} shown={show} onError={onError} leavers={leavers.map((item) => {
+    {leaversOnly && leavers.length > 0 && <LeaversReport key={`${year}-${month}-${leavers.map((item) => item.id).join()}`} year={year} month={month} monthName={MONTHS[month - 1]} shown={show} onError={onError} leavers={leavers.map((item) => {
       const isLocked = item.payslip?.status === 'locked' && Boolean(item.payslip.result);
       const saved = { ...NO_INPUTS, ...(item.payslip?.inputs || {}) };
       const fresh = item.payslip ? calculatePayslip(item, isLocked ? NO_INPUTS : saved, item.ytd, year, month) : null;
@@ -232,7 +231,7 @@ export function HRPayrollSalaryAdjustment({ onError }: { onError: (message: stri
         {!locked && <button type="button" disabled={(!dirty && Boolean(person.payslip)) || busy || !show} onClick={() => void update()} title={!show ? 'Press Show amounts first' : !dirty && person.payslip ? 'Saved already: there is no change to save' : ''} className="h-10 rounded-xl bg-[#0b587b] px-5 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Update'}</button>}
       </div>
       {note && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-right text-sm text-emerald-800">{note}</p>}
-      {leftInPeriod(person.resignDate, year, month) && (!locked || isFinalPay(person.payslip?.result)) && <FinalPay key={`${person.id}-${month}`} year={year} month={month} monthName={MONTHS[month - 1]} person={person} report={{ code: person.employeeCode, name: person.fullName, company: person.company, basicSalary: person.basicSalary, inputs, out }} defaultValueDate={finalPayValueDate(person.resignDate as string)} locked={locked} shown={show} onIncentive={(found, message) => { editLines([...lines.filter((item) => item.source !== 'finalpay-incentive'), ...found]); setNote(message); }} onLeavePayment={(line, message) => { if (line) editLines([...lines.filter((item) => item.source !== 'finalpay-leave'), line]); setNote(message); }} publishedAt={(person.payslip?.result?.finalPay as { publishedAt?: string } | undefined)?.publishedAt} ready={show && !dirty && !busy && !comparison} saved={Boolean(person.payslip)} inputs={inputs} onDone={async (message) => { await load(person.id); setNote(message); }} onError={onError} />}
+      {leftInPeriod(person.resignDate, year, month) && (!locked || isFinalPay(person.payslip?.result)) && <FinalPay key={`${person.id}-${year}-${month}`} year={year} month={month} monthName={MONTHS[month - 1]} person={person} report={{ code: person.employeeCode, name: person.fullName, company: person.company, basicSalary: person.basicSalary, inputs, out }} defaultValueDate={finalPayValueDate(person.resignDate as string)} locked={locked} shown={show} onIncentive={(found, message) => { editLines([...lines.filter((item) => item.source !== 'finalpay-incentive'), ...found]); setNote(message); }} onLeavePayment={(line, message) => { if (line) editLines([...lines.filter((item) => item.source !== 'finalpay-leave'), line]); setNote(message); }} publishedAt={(person.payslip?.result?.finalPay as { publishedAt?: string } | undefined)?.publishedAt} ready={show && !dirty && !busy && !comparison} saved={Boolean(person.payslip)} inputs={inputs} onDone={async (message) => { await load(person.id); setNote(message); }} onError={onError} />}
     </>}
   </section>;
 }

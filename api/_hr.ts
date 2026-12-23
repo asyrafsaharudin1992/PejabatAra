@@ -427,10 +427,11 @@ async function payrollContext(db: any, year: number, month: number, viewOnly = f
   }
   const base = new Map<string, any>((ytdRead.data || []).map((row: any) => [row.employee_id, row]));
   const baseMonth = Math.max(0, ...(ytdRead.data || []).map((row: any) => MONTHS.indexOf(String(row.as_of || '').slice(0, 3).toLowerCase()) + 1));
-  if (!baseMonth) throw fail(400, 'No year-to-date totals for this year.');
+  // Only 2026 starts from totals brought over from Infotech. A later year starts from nothing in January (PCB and the yearly KWSP relief begin again).
+  if (!baseMonth && year <= 2026) throw fail(400, 'No year-to-date totals for this year.');
   // The last month in the totals can be run again for comparison with Infotech, from the totals as they stood the month before.
   // Once the month's slips were brought over from Infotech as locked slips there is nothing left to compare.
-  const comparison = month === baseMonth && (ytdRead.data || []).some((row: any) => row.prev_as_of) && !(payslipRead.data || []).some((row: any) => row.month === month && row.status === 'locked');
+  const comparison = baseMonth > 0 && month === baseMonth && (ytdRead.data || []).some((row: any) => row.prev_as_of) && !(payslipRead.data || []).some((row: any) => row.month === month && row.status === 'locked');
   if (!viewOnly && (month < baseMonth || (month === baseMonth && !comparison))) throw fail(400, `Pay up to ${MONTHS[baseMonth - 1].toUpperCase()} ${year} is already in the year-to-date totals. Choose a later month.`);
   const payslips = payslipRead.data || [];
   // Not on this month's pay run: staff who start after its pay period (unless a payslip was already saved for them).
@@ -472,7 +473,7 @@ async function payrollContext(db: any, year: number, month: number, viewOnly = f
       attendanceRestPh: { restDays: Math.round((attendanceRestPh.get(row.id)?.restDays || 0) * 100) / 100, phDays: Math.round((attendanceRestPh.get(row.id)?.phDays || 0) * 100) / 100 }, attendanceUnpaid: Math.round((attendanceUnpaid.get(row.id) || 0) * 100) / 100, attendanceOt: Object.fromEntries(Object.entries(attendanceOt.get(row.id) || {}).map(([key, value]) => [key, Math.round(Number(value) * 100) / 100])), settings: row.payroll_settings || {}, joinDate: row.join_date || null, resignDate: row.resign_date || null, status: row.status, ytd, hasYtd: Boolean(start), earlierLocked, payslip: slip ? { status: slip.status, inputs: slip.inputs, result: slip.result } : null,
     };
   });
-  return { asOf: `${MONTHS[baseMonth - 1].toUpperCase()} ${year}`, baseMonth, comparison, staff, removed };
+  return { asOf: baseMonth ? `${MONTHS[baseMonth - 1].toUpperCase()} ${year}` : '', baseMonth, comparison, staff, removed };
 }
 // A poster (an image) or a file to print (a PDF or an image) from the page: checked by its first bytes, up to 3 MB. Returns what to store.
 function readMiscFile(body: any, fileKind: 'poster' | 'print') {
