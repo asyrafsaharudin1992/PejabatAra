@@ -3,6 +3,11 @@
 
 // UPL and MC are older codes typed on the roster; a day from an application shows the Leave system's own code.
 export const ROSTER_LEAVE_CODES = new Set(['AL', 'EL', 'ML', 'HOSP', 'MARRG', 'HAJUMR', 'UL', 'ULEL', 'MATN', 'UPL', 'MC']);
+// AL that came with a roster upload before the staff member applied: shown as "AL (plan)" until there is an application. The note carries it,
+// so it is never a code to choose. A day set by hand does not get it.
+export const AL_PLAN_NOTE = 'AL plan';
+export const uploadNote = (shift: string, applied: boolean) => !ROSTER_LEAVE_CODES.has(shift) ? '' : shift === 'AL' && !applied ? AL_PLAN_NOTE : shift;
+
 export const OPEN_LEAVE_STATUSES = ['pending', 'supervisor_approved', 'approved'];
 
 export type LeaveApplication = { employee_id: string; leave_type: string; start_date: string; end_date: string; half_day?: string | null; status: string };

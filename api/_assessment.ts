@@ -1,4 +1,5 @@
 import { appraisalCounts, appraisalStaffAction } from './_appraisal.js';
+import { AL_PLAN_NOTE } from '../src/lib/rosterLeave.js';
 import { joinYearEarned, resignationEarned } from '../src/lib/annualLeaveProration.js';
 import { hiddenPayslips, monthKey } from './_payslip-hidden.js';
 import { payslipHeld } from '../src/lib/payrollRun.js';
@@ -418,7 +419,7 @@ export async function leaveAction(req: any, res: any, db: any, staff: { id: stri
     const team = (people || []).filter((person: any) => /\b(DR|DOCTOR)\b/i.test(person.designation || '') || /^OPERATION$/i.test(person.department || '') || /ADMIN CLINICAL|CLINIC ASSISTANT OFFICER/i.test(person.designation || ''));
     const ids = team.map((person: any) => person.id);
     const [rosterRead, leaveRead] = ids.length ? await Promise.all([
-      db.from('hr_roster').select('employee_id,work_date,shift,works').in('employee_id', ids).gte('work_date', start).lte('work_date', end).limit(8000),
+      db.from('hr_roster').select('employee_id,work_date,shift,works,note').in('employee_id', ids).gte('work_date', start).lte('work_date', end).limit(8000),
       db.from('hr_leave_requests').select('employee_id,leave_type,start_date,end_date,half_day,status').in('employee_id', ids).in('status', ['pending', 'supervisor_approved', 'approved']).lte('start_date', end).gte('end_date', start).limit(2000),
     ]) : [{ data: [], error: null }, { data: [], error: null }];
     if (rosterRead.error) throw rosterRead.error;
@@ -426,7 +427,7 @@ export async function leaveAction(req: any, res: any, db: any, staff: { id: stri
     const out: any[] = [];
     for (const person of team) {
       const doctor = /\b(DR|DOCTOR)\b/i.test(person.designation || '');
-      const days = (rosterRead.data || []).filter((row: any) => row.employee_id === person.id).map((row: any) => ({ date: row.work_date, shift: row.shift, works: !!row.works }));
+      const days = (rosterRead.data || []).filter((row: any) => row.employee_id === person.id).map((row: any) => ({ date: row.work_date, shift: row.shift, works: !!row.works, plan: row.note === AL_PLAN_NOTE }));
       // Office staff without a duty roster: Monday to Friday, off on public holidays (as on their own roster). Doctors with no roster are left blank.
       // Admin klinikal fill the days without a row with the usual pattern; duty-roster staff only when the whole month has no roster.
       const adminKlinikal = /ADMIN CLINICAL|CLINIC ASSISTANT OFFICER/i.test(person.designation || '');
@@ -456,14 +457,14 @@ export async function leaveAction(req: any, res: any, db: any, staff: { id: stri
     if (Number(month.slice(5, 7)) < 1 || Number(month.slice(5, 7)) > 12) throw fail(400, 'Choose a valid month.');
     const start = `${month}-01`, end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10);
     const [{ data: days, error }, { data: leave, error: leaveError }] = await Promise.all([
-      db.from('hr_roster').select('work_date,shift,works').eq('employee_id', me.id).gte('work_date', start).lte('work_date', end).limit(100),
+      db.from('hr_roster').select('work_date,shift,works,note').eq('employee_id', me.id).gte('work_date', start).lte('work_date', end).limit(100),
       db.from('hr_leave_requests').select('leave_type,start_date,end_date,half_day,status').eq('employee_id', me.id).in('status', ['pending', 'supervisor_approved', 'approved']).lte('start_date', end).gte('end_date', start).limit(100),
     ]);
     if (error) throw error;
     if (leaveError) throw leaveError;
     // Admin Office and Admin Klinikal have no duty roster: a month with no roster rows at all is Monday to Friday, Saturday and Sunday are rest days (as in Infotech), off on
     // public holidays. Admin Klinikal (Admin Clinical at SK, Clinic Assistant Officer at KJ) work AM-5 (8AM - 5PM), the rest AM-6 (9AM - 6PM).
-    const rows = (days || []).map((row: any) => ({ date: row.work_date, shift: row.shift, works: !!row.works }));
+    const rows = (days || []).map((row: any) => ({ date: row.work_date, shift: row.shift, works: !!row.works, plan: row.note === AL_PLAN_NOTE }));
     // Office staff (not doctors or duty-roster operation staff) fill every day without a roster row with the usual pattern, so a few
     // rows (for example clocks imported from Infotech) do not leave the rest of the month blank.
     const officeStaff = !/\b(DR|DOCTOR)\b/i.test(me.designation || '') && (!/^OPERATION$/i.test(me.department || '') || /ADMIN CLINICAL|CLINIC ASSISTANT OFFICER/i.test(me.designation || ''));

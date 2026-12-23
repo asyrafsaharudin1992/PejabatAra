@@ -11,7 +11,7 @@ import { loadReviewReminders } from './_review.js';
 import { codesOf, INCENTIVE_CODES, INCENTIVE_GROUPS, rateOn } from '../src/lib/incentiveCodes.js';
 import { hrCalendarAction } from './_hr-calendar.js';
 import { newCode } from '../src/lib/shiftCodes.js';
-import { OPEN_LEAVE_STATUSES, ROSTER_LEAVE_CODES, leaveApplied, overlayLeave, type LeaveApplication, type RosterDay } from '../src/lib/rosterLeave.js';
+import { AL_PLAN_NOTE, OPEN_LEAVE_STATUSES, ROSTER_LEAVE_CODES, leaveApplied, uploadNote, overlayLeave, type LeaveApplication, type RosterDay } from '../src/lib/rosterLeave.js';
 import { payslipLeave, unpaidByDate } from './_leave-summary.js';
 import { cp22aIncome, ADJUSTMENT_TYPES, calculatePayslip, leavePayment, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay, payslipHeld, leaverClaimMonths, incentiveStillDue } from '../src/lib/payrollRun.js';
 import { epcbFile, epfFormA, socsoFile } from '../src/lib/payrollFiles.js';
@@ -2155,7 +2155,7 @@ export async function hrHandler(req: any, res: any) {
         let shift = text(row.shift, 30).toUpperCase().replace(/\s+/g, ' ');
         if (text(row.company, 4).toUpperCase() === 'SK' && !doctors.has(id)) shift = SK_CODES[shift] || shift;
         if (!shift) continue; // a blank cell means no schedule, so the weekly working days apply
-        out.push({ employee_id: id, work_date: date, shift, works: !NOT_WORKING.has(shift), note: ROSTER_LEAVE_CODES.has(shift) ? shift : '' });
+        out.push({ employee_id: id, work_date: date, shift, works: !NOT_WORKING.has(shift), note: '' });
       }
       if (unknown.size) throw fail(400, `These staff codes are not in HR: ${[...unknown].join(', ')}.`);
       if (!out.length) throw fail(400, 'There are no valid roster rows.');
@@ -2166,13 +2166,15 @@ export async function hrHandler(req: any, res: any) {
       if (existingError) throw existingError;
       const was = new Map((existing || []).map((row: any) => [`${row.employee_id}|${row.work_date}`, String(row.shift)]));
       const toSave: any[] = []; const changed: any[] = []; let same = 0;
-      // A Clinical Admin cannot put a leave code on the roster without a leave application: those days are left out and listed back.
+      // AL without an application is taken from an upload as a plan. Any other leave code without one is left out for a Clinical Admin or COO, and listed back.
       const skippedLeave: { code: string; date: string; shift: string }[] = [];
-      const applications = isHrUser ? [] : await leaveApplications(db, staffIds, dates[0], dates[dates.length - 1]);
+      const applications = await leaveApplications(db, staffIds, dates[0], dates[dates.length - 1]);
       for (const row of out) {
         const before = was.get(`${row.employee_id}|${row.work_date}`);
         if (before !== undefined && newCode(before) === newCode(row.shift)) { same++; continue; }
-        if (!isHrUser && ROSTER_LEAVE_CODES.has(row.shift) && !leaveApplied(applications, row.employee_id, row.work_date, row.shift)) { const who: any = personById.get(row.employee_id); skippedLeave.push({ code: String(who?.employee_code || ''), date: row.work_date, shift: row.shift }); continue; }
+        const applied = ROSTER_LEAVE_CODES.has(row.shift) && leaveApplied(applications, row.employee_id, row.work_date, row.shift);
+        row.note = uploadNote(row.shift, applied);
+        if (!isHrUser && ROSTER_LEAVE_CODES.has(row.shift) && !applied && row.note !== AL_PLAN_NOTE) { const who: any = personById.get(row.employee_id); skippedLeave.push({ code: String(who?.employee_code || ''), date: row.work_date, shift: row.shift }); continue; }
         if (before === undefined) toSave.push(row);
         else { toSave.push(row); changed.push({ employee_id: row.employee_id, date: row.work_date, from: before, to: row.shift }); }
       }

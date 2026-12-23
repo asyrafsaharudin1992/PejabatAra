@@ -1,6 +1,7 @@
 import { attendanceFollowUps, emptyFollowUp } from '../src/lib/attendanceFollowUp.js';
 import { createHash } from 'node:crypto';
 import { NEW_CODE } from '../src/lib/shiftCodes.js';
+import { AL_PLAN_NOTE } from '../src/lib/rosterLeave.js';
 import { branchId } from './_office-db.js';
 import { isMissedClock, missedStillOpen, needsOtHours } from '../src/lib/attendanceRequests.js';
 import { classifyDay, cleanPolicy, restOffMinutes, restPolicyFrom, REST_BY_CLOCKS_FROM, DEFAULT_OT_POLICY, netMinutes, otParts, otSummary, parseVersions, paySummary, pickPolicy, wholeHours, type DayKind, type OtPart, type OtPolicy, type OtPolicyVersion } from './_ot-rules.js';
@@ -126,7 +127,7 @@ export async function fetchData(db: any, from: string, to: string, ids?: string[
   const wide = { from: `${addDay(from, -1)}T00:00:00+08:00`, to: `${addDay(to, 2)}T00:00:00+08:00` };
   const only = (query: any) => ids ? query.in('employee_id', ids) : query;
   const [{ data: roster }, { data: clocks }, { data: leave }, { data: waiting }, { data: holidays }, { data: ot }, { data: credit }, clockRequests] = await Promise.all([
-    readAll(() => only(db.from('hr_roster').select('employee_id,work_date,shift,works').gte('work_date', from).lte('work_date', to)).order('work_date').order('employee_id')),
+    readAll(() => only(db.from('hr_roster').select('employee_id,work_date,shift,works,note').gte('work_date', from).lte('work_date', to)).order('work_date').order('employee_id')),
     readAll(() => only(db.from('hr_attendance_clocks').select('employee_id,clock_at,kind,device').gte('clock_at', wide.from).lte('clock_at', wide.to)).order('clock_at').order('id')),
     readAll(() => only(db.from('hr_leave_requests').select('employee_id,leave_type,start_date,end_date').eq('status', 'approved').lte('start_date', to).gte('end_date', from)).order('start_date').order('id')),
     only(db.from('hr_leave_requests').select('employee_id,leave_type,start_date,end_date').in('status', ['pending', 'supervisor_approved']).lte('start_date', to).gte('end_date', from)).limit(2000),
@@ -155,7 +156,7 @@ export function buildDaysFrom(data: Data, people: Employee[], from: string, to: 
   const out = new Map<string, Day[]>(people.map((person) => [person.id, []]));
   const { roster, clocks, leave, waiting, holidays, ot: otRows } = data;
   const creditOf = new Map<string, number>((data.credit || []).map((row: any) => [`${row.employee_id}|${row.work_date}|${row.kind}`, Number(row.hours)]));
-  const rosterOf = new Map<string, { shift: string; works: boolean }>((roster || []).map((row: any) => [`${row.employee_id}|${row.work_date}`, row]));
+  const rosterOf = new Map<string, { shift: string; works: boolean; note?: string }>((roster || []).map((row: any) => [`${row.employee_id}|${row.work_date}`, row]));
   const holidayOn = new Set((holidays || []).map((row: any) => `${row.group_code}|${row.holiday_date}`));
   const decided = new Map<string, any>((otRows || []).map((row: any) => [`${row.employee_id}|${row.work_date}`, row]));
   // Older corrections have no date in their device tag. Recover their work date
@@ -205,6 +206,13 @@ export function buildDaysFrom(data: Data, people: Employee[], from: string, to: 
       if (((person.join_date && date < person.join_date) || (person.resign_date && date > person.resign_date)) && !leaveRow && !mine.some((clock) => new Date(clock.at + 8 * HOUR).toISOString().slice(0, 10) === date)) { push({ ...blank, status: 'no-record' }); continue; }
       // Before the records start there is nothing to judge: not absent, not expected. Approved leave is still shown.
       if (date < recordsFromFor(person.company) && !leaveRow && !mine.some((clock) => new Date(clock.at + 8 * HOUR).toISOString().slice(0, 10) === date)) { push({ ...blank, status: 'no-record' }); continue; }
+      // AL that was only a plan on the uploaded roster and never applied for is a day they were expected: no clock means absent. Coming in is not rest-day OT.
+      if (row?.note === AL_PLAN_NOTE && !leaveRow) {
+        const same = mine.filter((clock) => clock.workDate ? clock.workDate === date : new Date(clock.at + 8 * HOUR).toISOString().slice(0, 10) === date);
+        const first = same.find((clock) => clock.kind === 'in'), last = [...same].reverse().find((clock) => clock.kind === 'out');
+        const status = waitingRow ? 'leave-pending' : first ? 'no-times' : required === 'none' ? 'off' : date < new Date(Date.now() + 8 * HOUR).toISOString().slice(0, 10) ? 'absent' : 'upcoming';
+        push({ ...blank, status, inAt: first ? new Date(first.at).toISOString() : null, outAt: last ? new Date(last.at).toISOString() : null }); continue;
+      }
       if (!shift) {
         // A day off, a public holiday, or a code with no times set. A day worked anyway (a rest day) is captured as OT for HR to decide.
         const same = mine.filter((clock) => clock.workDate ? clock.workDate === date : new Date(clock.at + 8 * HOUR).toISOString().slice(0, 10) === date);

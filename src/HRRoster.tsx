@@ -13,7 +13,7 @@ import { Pager, usePaged } from './Pager';
 import { PrintPage, PrintPortal } from './PrintPortal';
 import { usePrintSheet } from './IncentiveSheet';
 import { HRRosterDraft } from './HRRosterDraft';
-import { ROSTER_LEAVE_CODES, skippedLeaveNote } from './lib/rosterLeave';
+import { ROSTER_LEAVE_CODES, skippedLeaveNote, AL_PLAN_NOTE } from './lib/rosterLeave';
 
 // Office HR: the duty roster by month, for staff and for doctors, as a table (one row per person and one column per day)
 // or as a calendar. Leave is counted on the days marked as working here; a date with no roster falls back to the
@@ -52,7 +52,7 @@ const staffState = (person: Person): { label: string; bar: string; tag: string }
 export const guessName = (name: string) => { const words = name.split(/\s+/).filter(Boolean); const word = words.find((item) => !/^(AHMAD|MOHAMAD|MUHAMAD|MUHAMMAD|MOHD|NUR|NURUL|SITI)$/i.test(item)) || words[0] || ''; return word.charAt(0) + word.slice(1).toLowerCase(); };
 const isLeave = (day: Day) => !day.works && ROSTER_LEAVE_CODES.has(day.shift);
 // The small line under a code: a leave still waiting for approval, or a half day of leave on a working shift.
-const leaveMark = (day?: Day) => day?.half ? `½ ${day.half}${day.pending ? ' pending' : ''}` : day?.pending ? 'pending' : '';
+const leaveMark = (day?: Day) => day?.half ? `½ ${day.half}${day.pending ? ' pending' : ''}` : day?.pending ? 'pending' : day?.note === AL_PLAN_NOTE ? 'plan' : '';
 const isOffice = (shift: string) => ['OH', 'AM-6', 'AM-5'].includes(shift);
 // Colour by what the day is: a day shift, a night shift, office hours, a rest day, leave, a public holiday, or not yet scheduled.
 const shiftTone = (shift: string) => shift === 'PM' ? 'bg-amber-100 text-amber-900' : isOffice(shift) ? 'bg-sky-100 text-sky-900' : 'bg-emerald-100 text-emerald-900';
@@ -275,7 +275,7 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
                 <span className={`mb-0.5 inline-grid h-5 w-5 place-items-center rounded-full text-xs font-semibold ${date === today ? 'bg-[#0b587b] text-white' : 'text-slate-600'}`}>{Number(date.slice(8))}</span>
                 {selected ? <p className={`mt-1 grid h-9 place-items-center rounded-lg text-sm font-bold ${cellTone(own && { ...own, shift: shown(own.shift) })}`}>{own ? `${shown(own.shift)}${leaveMark(own) ? ` (${leaveMark(own)})` : ''}` : '·'}</p> : <div className="space-y-0.5">
                   {here.shifts.map(([shift, who]) => <p key={shift} className={`truncate rounded px-1 py-0.5 text-[10px] font-semibold leading-tight ${shiftTone(shift)}`}><span className="font-bold">{shift}</span> {who.map((person) => shortName(person)).join(', ')}</p>)}
-                  {here.leave.length > 0 && <p className="truncate rounded bg-rose-100 px-1 py-0.5 text-[10px] font-semibold leading-tight text-rose-800"><span className="font-bold">Leave</span> {here.leave.map((person) => `${shortName(person)}${byPerson.get(person.id)?.get(date)?.pending ? ' (pending)' : ''}`).join(', ')}</p>}
+                  {here.leave.length > 0 && <p className="truncate rounded bg-rose-100 px-1 py-0.5 text-[10px] font-semibold leading-tight text-rose-800"><span className="font-bold">Leave</span> {here.leave.map((person) => `${shortName(person)}${byPerson.get(person.id)?.get(date)?.pending ? ' (pending)' : byPerson.get(person.id)?.get(date)?.note === AL_PLAN_NOTE ? ' (plan)' : ''}`).join(', ')}</p>}
                 </div>}
               </button>;
             })}
@@ -284,7 +284,7 @@ export function HRRoster({ onError, readOnly = false, canEdit = false, defaultVi
             <p className="font-semibold">{new Date(`${picked}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}<span className="ml-2 text-xs font-normal text-slate-400">Click a name to change that person's day</span></p>
             {!detail.shifts.length && !detail.leave.length ? <p className="mt-1 text-slate-500">Nobody on the roster.</p> : <ul className="mt-3 space-y-2">
               {detail.shifts.map(([shift, who]) => <li key={shift} className="flex items-baseline gap-3"><span className={`w-14 shrink-0 rounded-md px-1 py-0.5 text-center text-xs font-bold ${shiftTone(shift)}`}>{shift}</span><span className="flex flex-wrap gap-1.5">{who.map((person) => <button key={person.id} type="button" onClick={() => startEdit(person, picked, byPerson.get(person.id)?.get(picked))} title="Click to change this day" className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-[#e9f6fb] hover:ring-[#0b587b]/40">{label(person)}</button>)}</span></li>)}
-              {detail.leave.length > 0 && <li className="flex items-baseline gap-3"><span className="w-14 shrink-0 rounded-md bg-rose-100 px-1 py-0.5 text-center text-xs font-bold text-rose-800">Leave</span><span className="flex flex-wrap gap-1.5">{detail.leave.map((person) => <button key={person.id} type="button" onClick={() => startEdit(person, picked, byPerson.get(person.id)?.get(picked))} title="Click to change this day" className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-[#e9f6fb] hover:ring-[#0b587b]/40">{label(person)} <small className="text-slate-400">{byPerson.get(person.id)?.get(picked)?.shift}{byPerson.get(person.id)?.get(picked)?.pending ? ' · pending' : ''}</small></button>)}</span></li>}
+              {detail.leave.length > 0 && <li className="flex items-baseline gap-3"><span className="w-14 shrink-0 rounded-md bg-rose-100 px-1 py-0.5 text-center text-xs font-bold text-rose-800">Leave</span><span className="flex flex-wrap gap-1.5">{detail.leave.map((person) => <button key={person.id} type="button" onClick={() => startEdit(person, picked, byPerson.get(person.id)?.get(picked))} title="Click to change this day" className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-200 transition hover:bg-[#e9f6fb] hover:ring-[#0b587b]/40">{label(person)} <small className="text-slate-400">{byPerson.get(person.id)?.get(picked)?.shift}{byPerson.get(person.id)?.get(picked)?.pending ? ' · pending' : byPerson.get(person.id)?.get(picked)?.note === AL_PLAN_NOTE ? ' · plan' : ''}</small></button>)}</span></li>}
             </ul>}
           </div>}
         </div>}

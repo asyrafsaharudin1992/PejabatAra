@@ -6,7 +6,7 @@ import { ROSTER_NOTICE, showsRosterNotice } from './lib/rosterNotice';
 
 // My roster inside Individual Sign In: the signed-in person's own duty roster for a month, as a calendar and a list,
 // with their approved leave on top. Other people's rosters are not shown here.
-type Day = { date: string; shift: string; works: boolean };
+type Day = { date: string; shift: string; works: boolean; plan?: boolean };
 type Leave = { type: string; start: string; end: string; half: string | null; pending?: boolean };
 type Data = { month: string; today: string; workDays: number[]; days: Day[]; leave: Leave[] };
 
@@ -43,7 +43,7 @@ export default function MyRoster({ companies = [] }: { companies?: string[] }) {
     const leave = leaveOn(date);
     if (leave) return { label: leave.type, kind: 'leave', note: `Leave (${leave.type})${leave.half ? `, ${leave.half}` : ''}${leave.pending ? ', pending approval' : ''}`, pending: leave.pending };
     const day = rostered.get(date);
-    return day ? { label: day.shift, kind: kindOf(day.shift, day.works), note: MEANING[day.shift] || day.shift } : null;
+    return day ? { label: day.plan ? `${day.shift} (plan)` : day.shift, kind: day.plan ? 'leave' : kindOf(day.shift, day.works), note: day.plan ? 'Annual leave planned on the roster. Apply for it in Leave.' : MEANING[day.shift] || day.shift } : null;
   };
   const working = dates.map((date) => ({ date, item: entry(date) })).filter((row) => row.item && (row.item.kind === 'day' || row.item.kind === 'night' || row.item.kind === 'office'));
   const next = data ? dates.map((date) => ({ date, item: entry(date) })).find((row) => row.date >= data.today && row.item && ['day', 'night', 'office'].includes(row.item.kind)) : undefined;
@@ -118,7 +118,7 @@ function TeamRoster({ company, month }: { company: string; month: string }) {
     const day = person.days.find((item) => item.date === date);
     if (!day) return null;
     const shift = newCode(day.shift);
-    return { label: shift, kind: kindOf(shift, day.works), note: MEANING[shift] || shift };
+    return { label: day.plan ? `${shift} (plan)` : shift, kind: day.plan ? 'leave' : kindOf(shift, day.works), note: day.plan ? 'Annual leave planned, not applied yet' : MEANING[shift] || shift };
   };
   const pool = team.people.filter((person) => group === 'all' || (group === 'doctor') === person.doctor);
   const people = who ? pool.filter((person) => person.id === who) : pool;
