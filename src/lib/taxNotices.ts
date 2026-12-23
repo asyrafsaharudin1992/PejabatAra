@@ -18,6 +18,20 @@ const money = (value: number, digits = 2) => value.toLocaleString('en-MY', { min
 const phone = (value: string) => { const digits = (value || '').replace(/\D/g, '').replace(/^(60|0)/, ''); return digits ? `60-${digits}` : ''; };
 const icNumber = (value: string) => (value || '').replace(/[-\s]/g, '');
 export const taxNumber = (value: string) => (value || '').replace(/\s/g, '').replace(/^(IG|SG|OG)/i, '');
+// HR's saved changes to a page, by position: '' takes a value off, a place the form did not have is added.
+export type NoticeEdits = Record<string, string>;
+const place = (x: number, y: number) => `${x},${y}`;
+export function applyEdits(text: NoticeText[], edits: NoticeEdits = {}): NoticeText[] {
+  const had = new Set(text.map(([x, y]) => place(x, y)));
+  const changed = text.map(([x, y, value]): NoticeText => [x, y, edits[place(x, y)] ?? value]);
+  const added = Object.entries(edits).filter(([at]) => !had.has(at)).map(([at, value]): NoticeText => { const [x, y] = at.split(',').map(Number); return [x, y, value]; });
+  return [...changed, ...added].filter(([, , value]) => value !== '');
+}
+export function editsOf(base: NoticeText[], text: NoticeText[]): NoticeEdits {
+  const before = new Map(base.map(([x, y, value]) => [place(x, y), value]));
+  return Object.fromEntries(text.filter(([x, y, value]) => value !== (before.get(place(x, y)) ?? '')).map(([x, y, value]) => [place(x, y), value]));
+}
+
 const filled = (items: [number, number, string][]) => items.filter(([, , value]) => value !== '');
 // One character in each printed box.
 const boxes = (value: string, xs: number[], y: number): NoticeText[] => [...value].slice(0, xs.length).map((character, index) => [xs[index], y, character]);

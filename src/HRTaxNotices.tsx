@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Eye, Printer, UserMinus, UserPlus, X } from 'lucide-react';
+import { Check, Download, Eye, Pencil, Printer, RotateCcw, Save, UserMinus, UserPlus, X } from 'lucide-react';
 import { card } from './AssessmentStaff';
 import { officeFetch } from './lib/officeApi';
 import { usePrintDocument } from './HRTaxForms';
 import { savePagesAsPdf } from './lib/savePdf';
-import { cp22Pages, cp22aPages, type NoticeEmployer, type NoticeOfficer, type NoticePage, type NoticeStaff } from './lib/taxNotices';
+import { cp22Pages, cp22aPages, applyEdits, editsOf, type NoticeEdits, type NoticeEmployer, type NoticeOfficer, type NoticePage, type NoticeStaff, type NoticeText } from './lib/taxNotices';
 
 // Office HR > Tax: CP22 (new staff) and CP22A (staff who stop working), printed on the LHDNM forms with the same boxes filled as Infotech fills.
 const field = 'h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm';
@@ -24,12 +24,25 @@ html:has(body.tax-printing), body.tax-printing { background: #fff !important; ma
 .notice-page:last-child { break-after: auto; }
 .notice-page img { position: absolute; max-width: none; }
 .notice-page span { position: absolute; font-size: 7pt; line-height: 7pt; white-space: nowrap; }
+.notice-page span[contenteditable="true"] { min-width: 6pt; min-height: 7pt; background: #fff3bf; outline: 1px solid #f59f00; cursor: text; }
 `;
 
-function Page({ page }: { key?: number; page: NoticePage }) {
-  return <div className="notice-page" data-pdf-page>
+// With onChange the values can be typed over, and a click on an empty spot of the form starts a new one.
+function Page({ page, width = 612, onChange }: { key?: number; page: NoticePage; width?: number; onChange?: (change: (text: NoticeText[]) => NoticeText[]) => void }) {
+  const added = useRef(false);
+  const add = (event: MouseEvent<HTMLDivElement>) => {
+    if (!onChange || (event.target as HTMLElement).tagName === 'SPAN') return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * width, top = ((event.clientY - rect.top) / rect.height) * 791;
+    added.current = true;
+    onChange((text) => [...text, [Math.round(x * 10) / 10, Math.round((789.5 - top) * 10) / 10, '']]);
+  };
+  return <div className="notice-page" data-pdf-page onClick={add}>
     <img src={page.image} alt="" style={{ left: `${page.box.left}pt`, top: `${page.box.top}pt`, width: `${page.box.width}pt`, height: `${page.box.height}pt` }} />
-    {page.text.map(([x, y, value], index) => <span key={index} style={{ left: `${x}pt`, top: `${792 - y - 6}pt` }}>{value}</span>)}
+    {page.text.map(([x, y, value], index) => <span key={index} style={{ left: `${x}pt`, top: `${792 - y - 6}pt` }} contentEditable={Boolean(onChange)} suppressContentEditableWarning spellCheck={false}
+      ref={(node) => { if (node && added.current && index === page.text.length - 1) { added.current = false; node.focus(); } }}
+      onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}
+      onBlur={onChange && ((event) => { const next = event.currentTarget.textContent || ''; if (next !== value) onChange((text) => text.map((item, at) => (at === index ? [item[0], item[1], next] : item))); })}>{value}</span>)}
   </div>;
 }
 
@@ -47,6 +60,12 @@ export function HRTaxNotices({ kind, onError }: { key?: string; kind: Kind; onEr
   const [printing, setPrinting] = useState(false);
   const [saving, setSaving] = useState(false);
   const preview = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState(false);
+  // The pages as filled from the records, and whose each page is, to tell what HR changed.
+  const [source, setSource] = useState<{ id: string; page: number; base: NoticePage }[]>([]);
+  const [changed, setChanged] = useState(false);
+  const [keeping, setKeeping] = useState(false);
+  const [note, setNote] = useState('');
   useEffect(() => {
     let live = true;
     setData(null);
@@ -54,7 +73,7 @@ export function HRTaxNotices({ kind, onError }: { key?: string; kind: Kind; onEr
       .catch((cause: Error) => { if (live) { setData({ staff: [], employer: { eNo: '' }, officer: { name: '', ic: '', designation: '' } }); onError(cause.message); } });
     return () => { live = false; };
   }, [year]);
-  useEffect(() => { setPicked([]); setPages(null); }, [year, month, kind]);
+  useEffect(() => { setPicked([]); setPages(null); setEditing(false); }, [year, month, kind]);
   const [search, setSearch] = useState('');
   // The forms Infotech printed, for the staff who have one; HR can upload more.
   const [infotech, setInfotech] = useState<string[] | null>(null);
@@ -111,11 +130,33 @@ export function HRTaxNotices({ kind, onError }: { key?: string; kind: Kind; onEr
   // Generate shows the ticked staff; Preview on a line shows that one person.
   const generate = async (only?: string) => {
     const rows = shown.filter((row) => (only ? row.id === only : picked.includes(row.id))).map((row) => ({ ...row, salary: Number(salaries[row.id] ?? row.salary) || 0 }));
-    const next = rows.flatMap((row) => (kind === 'cp22' ? cp22Pages : cp22aPages)(row, data!.employer, { ...data!.officer, ...signer }, signed));
+    let saved: Record<string, NoticeEdits[]> = {};
+    try { saved = (await api(`action=tax_notice_edits&kind=${kind}&year=${year}`)).people || {}; }
+    catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to read the saved changes.'); return; }
+    const made = rows.flatMap((row) => (kind === 'cp22' ? cp22Pages : cp22aPages)(row, data!.employer, { ...data!.officer, ...signer }, signed).map((base, page) => ({ id: row.id, page, base })));
+    const next = made.map(({ id, page, base }) => ({ ...base, text: applyEdits(base.text, saved[id]?.[page]) }));
     // The blank forms must be loaded before the print window opens.
     await Promise.all([...new Set<string>(next.map((page) => page.image))].map((source) => { const image = new Image(); image.src = source; return image.decode().catch(() => undefined); }));
     setMade(rows.map((row) => row.id));
+    setEditing(false);
+    setSource(made);
+    setChanged(false);
+    setNote(made.some(({ id }) => saved[id]) ? 'Saved changes are shown. Reset goes back to the recorded details.' : '');
     setPages(next);
+  };
+  // Save keeps what differs from the records for each person shown; Reset drops it.
+  const keep = async (reset: boolean) => {
+    if (!pages) return;
+    setKeeping(true);
+    const people: Record<string, NoticeEdits[]> = {};
+    source.forEach(({ id, page, base }, index) => { (people[id] ||= [])[page] = reset ? {} : editsOf(base.text, pages[index].text); });
+    try {
+      await api('action=tax_notice_edits', { kind, year, people });
+      if (reset) { setPages(source.map(({ base }) => base)); setEditing(false); }
+      setChanged(false);
+      setNote(reset ? 'Back to the recorded details.' : 'Changes saved.');
+    } catch (cause) { onError(cause instanceof Error ? cause.message : 'Unable to save the changes.'); }
+    setKeeping(false);
   };
   const button = 'inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm font-semibold disabled:opacity-40';
   const plain = `${button} border border-slate-200 bg-white text-[#0b587b] hover:bg-slate-50`;
@@ -126,11 +167,16 @@ export function HRTaxNotices({ kind, onError }: { key?: string; kind: Kind; onEr
     {pages ? <>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <span className="text-sm text-slate-500">{pages.length} pages</span>
-        <button type="button" onClick={() => void savePdf()} disabled={saving} className={`${button} ml-auto bg-[#0b587b] text-white`}><Download className="h-4 w-4" />{saving ? 'Saving…' : 'PDF'}</button>
-        <button type="button" onClick={() => { setPrinting(true); record(); }} className={plain}><Printer className="h-4 w-4" />Print</button>
-        <button type="button" onClick={() => setPages(null)} className={plain}><X className="h-4 w-4" />Close</button>
+        <button type="button" onClick={() => setEditing(!editing)} aria-pressed={editing} className={`${plain} ml-auto`}>{editing ? <Check className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}{editing ? 'Done' : 'Edit'}</button>
+        <button type="button" onClick={() => void keep(false)} disabled={keeping || (!changed && !editing)} className={plain}><Save className="h-4 w-4" />{keeping ? 'Saving…' : 'Save'}</button>
+        <button type="button" onClick={() => void keep(true)} disabled={keeping} className={plain}><RotateCcw className="h-4 w-4" />Reset</button>
+        <button type="button" onClick={() => void savePdf()} disabled={saving || editing} className={`${button} bg-[#0b587b] text-white`}><Download className="h-4 w-4" />{saving ? 'Saving…' : 'PDF'}</button>
+        <button type="button" onClick={() => { setPrinting(true); record(); }} disabled={editing} className={plain}><Printer className="h-4 w-4" />Print</button>
+        <button type="button" onClick={() => { setPages(null); setEditing(false); }} className={plain}><X className="h-4 w-4" />Close</button>
       </div>
-      <div ref={preview} className="mt-3 flex max-h-[80vh] flex-col items-center gap-3 overflow-auto rounded-xl bg-slate-200 p-3">{pages.map((page, index) => <div key={index} className="shrink-0 shadow"><Page page={page} /></div>)}</div>
+      {editing && <p className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">Click a yellow value to change it, or click an empty spot on the form to add text. Press Done, then PDF or Print. Press Save to keep the changes.</p>}
+      {note && <p role="status" className="mt-2 text-sm text-emerald-700">{note}</p>}
+      <div ref={preview} className="mt-3 flex max-h-[80vh] flex-col items-center gap-3 overflow-auto rounded-xl bg-slate-200 p-3">{pages.map((page, index) => <div key={index} className="shrink-0 shadow"><Page page={page} width={kind === 'cp22' ? 612 : 570} onChange={editing ? (change) => { setChanged(true); setNote(''); setPages((current) => current && current.map((item, at) => (at === index ? { ...item, text: change(item.text) } : item))); } : undefined} /></div>)}</div>
     </> : <>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <select value={year} onChange={(event) => setYear(Number(event.target.value))} aria-label="Year" className={field}>{Array.from({ length: new Date().getFullYear() - 2024 }, (_, index) => new Date().getFullYear() + 1 - index).map((item) => <option key={item} value={item}>{item}</option>)}</select>
@@ -147,6 +193,6 @@ export function HRTaxNotices({ kind, onError }: { key?: string; kind: Kind; onEr
       </table>}
       <div className="mt-3 flex justify-end"><button type="button" onClick={() => void generate()} disabled={!shown.some((row) => picked.includes(row.id))} className={`${button} bg-[#0b587b] text-white hover:bg-[#0a4b69]`}>Generate</button></div>
     </>}
-    {printing && pages && createPortal(<div className="tax-print">{pages.map((page, index) => <Page key={index} page={page} />)}</div>, document.body)}
+    {printing && pages && createPortal(<div className="tax-print">{pages.map((page, index) => <Page key={index} page={{ ...page, text: page.text.filter(([, , value]) => value !== '') }} />)}</div>, document.body)}
   </section>;
 }

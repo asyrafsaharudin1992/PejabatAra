@@ -2823,6 +2823,27 @@ export async function hrHandler(req: any, res: any) {
       }
     }
     // Which CP22 and CP22A forms have been saved or printed: kept in the staff change log, the last time for each person.
+    // What HR typed over on a CP22 / CP22A: only the changed places of each page, by position, so the rest still follows the staff record.
+    if (action === 'tax_notice_edits') {
+      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+      const get = req.method === 'GET', kind = String(get ? req.query.kind : body.kind), year = String(get ? req.query.year : body.year);
+      if (!['cp22', 'cp22a'].includes(kind) || !/^20\d{2}$/.test(year)) throw fail(400, 'Choose a form and a year.');
+      const branch = await branchId(db, 'AraOffice HR Private', true), key = `tax_notice_edits:${kind}:${year}`;
+      const { data: existing, error: readError } = await db.from('portal_state').select('payload').eq('branch_id', branch).eq('state_key', key).maybeSingle();
+      if (readError) throw readError;
+      const people: Record<string, Record<string, string>[]> = { ...(existing?.payload?.people || {}) };
+      if (req.method === 'POST') {
+        for (const [id, pages] of Object.entries(body.people || {}).slice(0, 200)) {
+          const clean = (Array.isArray(pages) ? pages : []).slice(0, 4).map((page: any) => Object.fromEntries(Object.entries(page || {}).slice(0, 200).filter(([at]) => /^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(at)).map(([at, value]) => [at, String(value ?? '').slice(0, 200)])));
+          if (clean.some((page) => Object.keys(page).length)) people[text(id, 60)] = clean; else delete people[text(id, 60)];
+        }
+        const row: any = { branch_id: branch, state_key: key, payload: { people }, updated_at: new Date().toISOString(), updated_by: user.id };
+        const { error } = existing ? await db.from('portal_state').update(row).eq('branch_id', branch).eq('state_key', key) : await db.from('portal_state').insert(row);
+        if (error) throw error;
+      }
+      return res.status(200).json({ people });
+    }
+
     if (action === 'tax_form_log') {
       if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
       const get = req.method === 'GET', kind = String(get ? req.query.kind : body.kind), year = String(get ? req.query.year : body.year);
