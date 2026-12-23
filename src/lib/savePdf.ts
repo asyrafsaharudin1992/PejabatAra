@@ -9,7 +9,7 @@ function spacePayslipWords(copy: Document) {
   copy.head.appendChild(style);
 }
 function fixPayslipBaseline(page: HTMLElement) {
-  if (!page.querySelector('.hrslip-sheet')) return () => {};
+  if (!page.querySelector('.hrslip-sheet') && !page.classList.contains('notice-page')) return () => {};
   const style = document.createElement('style');
   style.textContent = 'body > div > img { display: inline-block !important; }';
   document.head.appendChild(style);

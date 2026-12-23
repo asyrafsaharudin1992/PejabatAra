@@ -17,7 +17,7 @@ import { HRLeave } from './HRLeave';
 import { HRIncentives } from './HRIncentives';
 import { HRReports } from './HRReports';
 import { HRPayroll, type PayrollTab } from './HRPayroll';
-import { HRTax } from './HRTax';
+import { HRTaxPage } from './HRTaxPage';
 import { DirectorCharts } from './DirectorCharts';
 import { EmbeddedTabs } from './EmbeddedTabs';
 const HRMemoGuide = lazy(() => import('./HRMemoGuide'));
@@ -202,7 +202,7 @@ export default function OfficeHR({ embedded = false, finance = false }: { embedd
         {view === 'leaveTypes' && !finance && <LeaveTypes onBack={() => navigate('leave')} />}
         {view === 'attendance' && !finance && <HRAttendance onError={setError} badges={{ ot: waiting.attendanceOt, missed: waiting.attendanceMissed }} onOpenRoster={() => navigate('roster')} />}
         {view === 'payroll' && <HRPayroll start={payrollStart} onError={setError} />}
-        {view === 'tax' && <HRTax onError={setError} />}
+        {view === 'tax' && <HRTaxPage finance={finance} onError={setError} />}
         {view === 'charts' && <div className="mx-auto max-w-[1500px] space-y-4"><DirectorCharts onError={setError} start={chartsStart || (finance ? 'finance' : 'hr')} canEditOrg={!finance} /></div>}
         {view === 'memos' && !finance && <Suspense fallback={<p role="status" className="p-4 text-sm text-slate-500">Loading HR memos…</p>}><HRMemoGuide /></Suspense>}
         {view === 'misc' && !finance && <HRMisc onError={setError} />}

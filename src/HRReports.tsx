@@ -19,6 +19,7 @@ const EmbedFiles = lazy(() => import('./HRPayrollFilesReport').then((module) => 
 const EmbedIncentiveSummary = lazy(() => import('./HRIncentiveSummaryReport').then((module) => ({ default: module.HRIncentiveSummaryReport })));
 const EmbedIncentiveFiles = lazy(() => import('./HRIncentiveFilesReport').then((module) => ({ default: module.HRIncentiveFilesReport })));
 const EmbedFlu = lazy(() => import('./HRFluReport').then((module) => ({ default: module.HRFluReport })));
+const EmbedTaxForms = lazy(() => import('./HRTaxYearForms').then((module) => ({ default: module.HRTaxYearForms })));
 const EmbedTax = lazy(() => import('./HRTax').then((module) => ({ default: module.HRTax })));
 
 const REPORTS = [
@@ -53,8 +54,8 @@ const LINKS = [
   { id: 'org-chart', category: 'Staff Profiles', title: 'Organization Chart', description: 'The company chart with photos and positions. Download as PDF or PNG, or share on WhatsApp.', format: 'PDF / PNG', icon: Network, view: 'charts', tab: 'org' },
   { id: 'incentive-files', category: 'Incentive', title: 'Incentive Maybank Files', description: 'The allowance bank file for KJ and SK, with the incentive summary, the SOTM and the paid status.', format: 'Preview / file', icon: Landmark, view: 'incentive-files', tab: '' },
   { id: 'flu-form', category: 'Staff Communication', title: 'Influenza Vaccine Card', description: 'The staff influenza vaccine card: view, preview, print or save as PDF. Under Miscellaneous.', format: 'Print / PDF', icon: FileText, view: 'flu', tab: '' },
-  { id: 'tax-ea', category: 'Tax', title: 'Borang EA', description: 'The yearly Borang EA of each staff member for a finished year, with the tax figures below. Print it, or download the tax summary as CSV.', format: 'Print / CSV', icon: FileText, view: 'tax-ea', tab: '' },
-  { id: 'tax-cp8d', category: 'Tax', title: 'CP8D', description: 'The yearly CP8D list for LHDN, with the sheet for e-Data Praisi. Print it, or download the sheet as CSV.', format: 'Print / CSV', icon: FileText, view: 'tax-cp8d', tab: '' },
+  { id: 'tax-ea', category: 'Tax', title: 'Borang EA', description: 'The yearly Borang EA of each staff member for a finished year. Choose the staff, Generate, then save as PDF or print.', format: 'PDF / Print', icon: FileText, view: 'tax-ea', tab: '' },
+  { id: 'tax-cp8d', category: 'Tax', title: 'CP8D', description: 'The yearly CP8D list for LHDN, with the sheet for e-Data Praisi. Generate it, then save as PDF, CSV or print.', format: 'PDF / Print / CSV', icon: FileText, view: 'tax-cp8d', tab: '' },
 ] as const;
 export type ViewLink = 'tax-ea' | 'tax-cp8d' | 'payroll' | 'summary' | 'payslips' | 'flu' | 'incentive-files' | 'file-bank' | 'file-epf' | 'file-socso' | 'file-epcb' | 'incentive-summary' | 'charts' | 'tax' | 'incentives' | 'misc';
 type ReportId = typeof REPORTS[number]['id'];
@@ -90,8 +91,8 @@ export function HRReports(_props: { onError: (message: string) => void; onOpen?:
         {embed.view === 'incentive-files' && <EmbedIncentiveFiles onError={onError} />}
         {embed.view === 'summary' && <EmbedSummary onError={onError} />}
         {embed.view === 'tax' && <EmbedTax onError={onError} />}
-        {embed.view === 'tax-ea' && <EmbedTax onError={onError} report="ea" />}
-        {embed.view === 'tax-cp8d' && <EmbedTax onError={onError} report="cp8d" />}
+        {embed.view === 'tax-ea' && <EmbedTaxForms kind="ea" onError={onError} />}
+        {embed.view === 'tax-cp8d' && <EmbedTaxForms kind="cp8d" onError={onError} />}
         {embed.view === 'incentives' && <EmbedIncentives onError={onError} />}
         {embed.view === 'flu' && <EmbedFlu onError={onError} />}
         {embed.view === 'misc' && <EmbedMisc onError={onError} />}

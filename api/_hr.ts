@@ -13,7 +13,7 @@ import { hrCalendarAction } from './_hr-calendar.js';
 import { newCode } from '../src/lib/shiftCodes.js';
 import { OPEN_LEAVE_STATUSES, ROSTER_LEAVE_CODES, leaveApplied, overlayLeave, type LeaveApplication, type RosterDay } from '../src/lib/rosterLeave.js';
 import { payslipLeave, unpaidByDate } from './_leave-summary.js';
-import { ADJUSTMENT_TYPES, calculatePayslip, leavePayment, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay, payslipHeld, leaverClaimMonths, incentiveStillDue } from '../src/lib/payrollRun.js';
+import { cp22aIncome, ADJUSTMENT_TYPES, calculatePayslip, leavePayment, hourlyRate, NO_INPUTS, payPeriod, proratedSalary, type PayInputs, type WorkDay, joinedForPay, taxableGross, leftInPeriod, isFinalPay, payslipHeld, leaverClaimMonths, incentiveStillDue } from '../src/lib/payrollRun.js';
 import { epcbFile, epfFormA, socsoFile } from '../src/lib/payrollFiles.js';
 import { fluFormHr, fluFormOpen } from './_staff-forms.js';
 import { pdfFormHrAction } from './_pdf-forms.js';
@@ -25,6 +25,7 @@ import { changeLines, joinLine, type CareerLine } from '../src/lib/careerAuto.js
 import { locumInterviewDelete, locumInterviewList, locumInterviewSave } from './_locum-interview.js';
 import { cleanValue, patchFrom, REQUEST_SELECT, same as profileSame } from './_profile-requests.js';
 import { addDocument, documentLink, listDocuments, ownedDocument, removeDocument } from './_documents.js';
+import { infotechFormLink, infotechForms, saveInfotechForm } from './_tax-infotech.js';
 import { checkPhoto, checkSource, isStaffId, orgChart, photoLinks, removePhoto, saveOrgText, savePhoto, saveSource, sourceLink } from './_photos.js';
 import { ATTACHMENT_REQUIRED_FOR, MAX_FILES, attachLeaveFiles, attachmentsFor, leaveFileLink, removeLeaveFiles, storeLeaveFile } from './_leave-files.js';
 // A locked slip that was worked out again (November 2026, payslip 2) is read at the second figures by the tax, statutory and year-to-date work; the figures
@@ -2806,6 +2807,70 @@ export async function hrHandler(req: any, res: any) {
       }
       rows.sort((a, b) => a.company.localeCompare(b.company) || a.code.localeCompare(b.code));
       return res.status(200).json({ year: wanted, years, rows, notSetUp });
+    }
+
+    // CP22 (new staff) and CP22A (staff who stopped): everyone who joined or left in the year, with the pay the forms ask for.
+    // The forms Infotech printed: HR and System Admin only (not Finance or the directors).
+    if (action.startsWith('infotech_form')) {
+      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+      const get = req.method === 'GET', kind = get ? req.query.kind : body.kind, year = get ? req.query.year : body.year, id = text(get ? req.query.employeeId : body.employeeId, 60);
+      if (get && action === 'infotech_forms') return res.status(200).json({ ids: await infotechForms(db, kind, year) });
+      if (get && action === 'infotech_form_link') return res.status(200).json({ url: await infotechFormLink(db, kind, year, id) });
+      if (req.method === 'POST' && action === 'infotech_form_upload') {
+        await saveInfotechForm(db, kind, year, id, body.data);
+        await db.from('hr_audit').insert({ employee_id: id, action: 'update', changes: { infotech_form: `${kind} ${year} uploaded`, by: text((user as any)?.email, 120) }, changed_by: user.id });
+        return res.status(200).json({ success: true });
+      }
+    }
+    // Which CP22 and CP22A forms have been saved or printed: kept in the staff change log, the last time for each person.
+    if (action === 'tax_form_log') {
+      if (profile.role !== 'super_admin' && !access.includes('hr')) throw fail(403, 'Access restricted.');
+      const get = req.method === 'GET', kind = String(get ? req.query.kind : body.kind), year = String(get ? req.query.year : body.year);
+      if (!['cp22', 'cp22a'].includes(kind) || !/^20\d{2}$/.test(year)) throw fail(400, 'Choose a form and a year.');
+      if (req.method === 'POST') {
+        const ids = (Array.isArray(body.ids) ? body.ids : []).map((item: unknown) => text(item, 60)).filter(Boolean).slice(0, 500);
+        const { error } = await db.from('hr_audit').insert(ids.map((id: string) => ({ employee_id: id, action: 'update', changes: { tax_form: `${kind} ${year}`, note: 'form saved or printed' }, changed_by: user.id })));
+        if (error) throw error;
+      }
+      const { data, error } = await db.from('hr_audit').select('employee_id,changed_at,changed_by').eq('changes->>tax_form', `${kind} ${year}`).order('changed_at', { ascending: false }).limit(1000);
+      if (error) throw error;
+      const who = [...new Set((data || []).map((row: any) => row.changed_by).filter(Boolean))];
+      const { data: names } = who.length ? await db.from('profiles').select('id,full_name').in('id', who) : { data: [] };
+      const log: Record<string, { at: string; by: string }> = {};
+      for (const row of data || []) log[row.employee_id] ||= { at: row.changed_at, by: (names || []).find((item: any) => item.id === row.changed_by)?.full_name || '' };
+      return res.status(200).json({ log });
+    }
+    if (req.method === 'GET' && action === 'tax_notices') {
+      const year = Math.round(Number(req.query.year));
+      if (!Number.isFinite(year) || year < 2000 || year > 2100) throw fail(400, 'Choose a year.');
+      const [peopleRead, employerRead] = await Promise.all([
+        db.from('hr_employees').select('id,employee_code,full_name,company,ic_no,passport_no,tax_no,date_of_birth,gender,nationality,marital_status,phone,email,address_line1,address_line2,postcode,city,state,designation,join_date,resign_date,basic_salary,children').limit(2000),
+        db.from('hr_employer_details').select('employer_e_no').eq('key', 'group').maybeSingle(),
+      ]);
+      if (peopleRead.error) throw peopleRead.error;
+      const inYear = (date: unknown) => String(date || '').startsWith(`${year}-`);
+      const people = (peopleRead.data || []).filter((row: any) => inYear(row.join_date) || inYear(row.resign_date));
+      const leavers = people.filter((row: any) => inYear(row.resign_date)).map((row: any) => row.id);
+      const slipRead = leavers.length ? await db.from('hr_payslips').select('employee_id,result,inputs').eq('status', 'locked').eq('year', year).in('employee_id', leavers).limit(3000) : { data: [], error: null };
+      if (slipRead.error) throw slipRead.error;
+      // The salary at joining: what it was before the first raise, otherwise the present basic salary.
+      const raiseRead = people.length ? await db.from('hr_career_history').select('employee_id,from_value').in('kind', ['Increment', 'Salary Adjustment']).in('employee_id', people.map((row: any) => row.id)).order('event_date', { ascending: true }).limit(2000) : { data: [], error: null };
+      if (raiseRead.error && raiseRead.error.code !== '42P01') throw raiseRead.error;
+      const officer: any = (peopleRead.data || []).find((row: any) => (!row.resign_date || row.resign_date >= new Date().toISOString().slice(0, 10)) && /human resources? officer/i.test(row.designation || ''));
+      const staff = people.map((row: any) => {
+        const slips = (slipRead.data || []).filter((slip: any) => slip.employee_id === row.id);
+        const mine = slips.map((slip: any) => slipFigures(slip.result));
+        const total = (value: (figures: any) => number) => Math.round(mine.reduce((sum: number, figures: any) => sum + value(figures), 0) * 100) / 100;
+        // Leave pay as on Infotech's CP22A: it goes on row 2 and comes off row 1.
+        const { salary: salaryRow, leave: leaveRow } = cp22aIncome(slips.map((slip: any) => ({ figures: slipFigures(slip.result), inputs: slip.inputs })));
+        return {
+          id: row.id, code: row.employee_code, name: row.full_name, company: row.company, ic: row.ic_no || row.passport_no || '', tin: row.tax_no || '', dob: row.date_of_birth, gender: row.gender || '', nationality: row.nationality || '', marital: row.marital_status || '',
+          phone: row.phone || '', email: row.email || '', address1: row.address_line1 || '', address2: row.address_line2 || '', postcode: row.postcode || '', city: row.city || '', state: row.state || '', designation: row.designation || '',
+          joined: row.join_date, left: row.resign_date, salary: Number((raiseRead.data || []).find((raise: any) => raise.employee_id === row.id)?.from_value || row.basic_salary || 0), childCount: Array.isArray(row.children) ? row.children.length : 0, childRelief: 0,
+          gross: Math.floor(salaryRow), leave: Math.trunc(leaveRow), kwsp: Math.floor(total((figures) => Number(figures?.kwspEmployee || 0))), pcb: total((figures) => Number(figures?.pcb || 0)),
+        };
+      });
+      return res.status(200).json({ staff, employer: { eNo: employerRead.data?.employer_e_no || '' }, officer: { name: officer?.full_name || '', ic: officer?.ic_no || '', designation: officer?.designation || '' } });
     }
 
     // The Charts tab (also the CEO's and the COO's): HR sees everything, pay and tax included.

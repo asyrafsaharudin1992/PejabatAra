@@ -41,6 +41,22 @@ export function taxableGross(result: { gross?: number; nonTaxable?: number; sour
     : result?.source === 'Infotech' ? (result.allowances || []).reduce((sum, item) => sum + (/^(incentives?|allowance care coordinat(o|e)r)$/i.test(String(item.name || '').trim()) ? Number(item.amount) || 0 : 0), 0) : 0;
   return money(gross - untaxed);
 }
+
+// The two income rows of CP22A: row 2 is the leave pay (less any leave deduction), row 1 the rest of the pay, so the total of
+// the two counts the leave pay once. (Infotech takes it off row 1 twice, which leaves it out of the total; HR chose not to.)
+// Leave pay is found as a line on a slip brought over from Infotech, as the "Annual leave payment" addition (which
+// taxableGross already leaves out), or typed by HR under another type such as back pay with a note that says it is leave pay.
+export function cp22aIncome(slips: { figures: any; inputs?: any }[]) {
+  let total = 0, inGross = 0, apart = 0, deducted = 0;
+  for (const { figures, inputs } of slips) {
+    total += taxableGross(figures);
+    if (figures?.source === 'Infotech') for (const item of figures.allowances || []) if (/^annual leave payment$/i.test(String(item.name || '').trim())) inGross += Number(item.amount) || 0;
+    for (const item of (inputs?.adjustments || []) as Adjustment[]) if (item.amount > 0 && item.type !== 'Annual leave payment' && item.type !== 'Incentive' && /annual leave pay/i.test(item.note || '')) inGross += item.amount;
+    apart += leavePaymentPay(inputs?.adjustments);
+    deducted += Number(inputs?.annualLeaveDeduction || 0);
+  }
+  return { salary: money(total - inGross), leave: money(inGross + apart - deducted) };
+}
 // January to October 2026 were paid in Infotech: the remark shown with those payslips.
 export function infotechRemark(year: number, month: number, workedExtra: boolean) {
   if (year !== 2026 || month > 10) return '';
