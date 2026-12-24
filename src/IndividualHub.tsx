@@ -19,7 +19,7 @@ const LocumReviewTabs = lazy(() => import('./LocumReviewTabs'));
 // Individual Sign In: staff sign in once with their name, staff code and password, then choose what they
 // need from a grid of icons, like the staff app they already know. Parts that are built open their own
 // screen; the rest are shown as "Soon". The Assessment Room and Incentive Claims share this one session.
-type Me = { staff: { leaver?: boolean; name: string; code?: string; branch: string; preview: boolean; canViewAs?: boolean; isDoctor?: boolean; hasPassword?: boolean; rosterCompanies?: string[]; isApprover?: boolean; appraisal?: { a: number; b: number; hasB: boolean; desk: number; hasDesk: boolean }; careApprover?: boolean; locumInterview?: boolean; ceoOffice?: boolean; hrOffice?: boolean; cpoOffice?: boolean; careWaiting?: number; canAssess?: boolean; leaveWaiting?: number; canReview?: boolean; reviewWaiting?: number; announcementsListed?: boolean; announcementsUnread?: number } };
+type Me = { staff: { leaver?: boolean; name: string; code?: string; branch: string; preview: boolean; canViewAs?: boolean; isDoctor?: boolean; hasPassword?: boolean; rosterCompanies?: string[]; isApprover?: boolean; appraisal?: { a: number; b: number; hasB: boolean; desk: number; hasDesk: boolean }; careApprover?: boolean; locumInterview?: boolean; ceoOffice?: boolean; hrOffice?: boolean; cpoOffice?: boolean; careWaiting?: number; canAssess?: boolean; leaveWaiting?: number; canReview?: boolean; reviewWaiting?: number; announcementsListed?: boolean; announcementsUnread?: number }; quizzes?: { attempt: { score: number; total: number } | null }[] };
 type View = 'home' | 'coo' | 'ceo' | 'hr' | 'procurement' | 'payslip' | 'toolkit' | 'announcements' | 'leave' | 'roster' | 'attendance' | 'ot' | 'review' | 'profile' | 'settings' | 'password';
 type Profile = { fullName: string; code: string; company: string; branch: string; department: string; position: string; employmentType: string; joinDate: string | null; confirmDate: string | null; email: string; phone: string;
   personal?: { gender: string; dateOfBirth: string | null; nationality: string; religion: string; race: string; maritalStatus: string };
@@ -308,6 +308,8 @@ export default function IndividualHub() {
 
   const name = me?.staff.name || '';
   const company = me ? (COMPANY[me.staff.branch] || me.staff.branch) : '';
+  // Open assessments not yet passed (never tried, or below full marks): one number each on the Assessment Room icon.
+  const toAssess = me?.staff.preview ? 0 : (me?.quizzes || []).filter(({ attempt }) => !attempt || attempt.score < attempt.total).length;
   type Item = { closed?: boolean; label: string; desc: string; icon: typeof Settings; tone: string; href?: string; onClick?: () => void; soon?: boolean; badge?: number; locked?: boolean };
   const items: Item[] = [
     ...(me?.staff.cpoOffice ? [{ label: 'Office - Procurement', desc: 'Open your CPO office', icon: Building2, tone: 'bg-[#fef3c7] text-[#92400e]', onClick: () => setView('procurement') } as Item] : []),
@@ -323,7 +325,7 @@ export default function IndividualHub() {
     { label: 'Payslip', desc: 'Password protected · your monthly payslips', icon: ReceiptText, tone: 'bg-[#fff1d6] text-[#b57a00]', onClick: () => setView('payslip'), locked: true },
     { label: 'Income Tax', desc: 'Your EA and CP58 forms', icon: PiggyBank, tone: 'bg-[#e6f7ec] text-[#1f8a4c]', soon: true },
     { label: 'My Profile', desc: 'Your staff details', icon: UserRound, tone: 'bg-[#f1e9ff] text-[#6b4bd8]', onClick: () => setView('profile') },
-    { label: 'Assessment Room', desc: 'Periodic staff assessments', icon: ClipboardCheck, tone: 'bg-[#91d7ed]/40 text-[#0b3046]', href: '#office/assessment' },
+    { label: 'Assessment Room', desc: toAssess ? `${toAssess} to complete` : 'Periodic staff assessments', icon: ClipboardCheck, tone: 'bg-[#91d7ed]/40 text-[#0b3046]', href: '#office/assessment', badge: toAssess },
     ...(me?.staff.preview ? [] : [{ label: 'Incentive Claims', desc: me?.staff.careWaiting ? `${me.staff.careWaiting} AraCare waiting for your check` : 'Record your procedures and claim your incentive', icon: Coins, tone: 'bg-[#ffd36b]/50 text-[#3b2a00]', href: '#office/incentives', badge: me?.staff.careWaiting || 0 } as Item]),
     ...(me?.staff.isDoctor ? [{ label: 'Medical Toolkit', desc: 'Clinical references and paediatric calculator', icon: BookOpen, tone: 'bg-sky-100 text-[#0b587b]', onClick: () => setView('toolkit') } as Item] : []),
     { label: 'Settings', desc: 'Change your password, sign out', icon: Settings, tone: 'bg-slate-100 text-slate-600', onClick: () => setView('settings') },
