@@ -19,7 +19,7 @@ const LocumReviewTabs = lazy(() => import('./LocumReviewTabs'));
 // Individual Sign In: staff sign in once with their name, staff code and password, then choose what they
 // need from a grid of icons, like the staff app they already know. Parts that are built open their own
 // screen; the rest are shown as "Soon". The Assessment Room and Incentive Claims share this one session.
-type Me = { staff: { leaver?: boolean; name: string; code?: string; branch: string; preview: boolean; canViewAs?: boolean; isDoctor?: boolean; hasPassword?: boolean; rosterCompanies?: string[]; isApprover?: boolean; appraisal?: { a: number; b: number; hasB: boolean; desk: number; hasDesk: boolean }; careApprover?: boolean; locumInterview?: boolean; ceoOffice?: boolean; hrOffice?: boolean; cpoOffice?: boolean; careWaiting?: number; canAssess?: boolean; leaveWaiting?: number; canReview?: boolean; reviewWaiting?: number; announcementsListed?: boolean; announcementsUnread?: number }; quizzes?: { attempt: { score: number; total: number } | null }[] };
+type Me = { staff: { assessed?: boolean; leaver?: boolean; name: string; code?: string; branch: string; preview: boolean; canViewAs?: boolean; isDoctor?: boolean; hasPassword?: boolean; rosterCompanies?: string[]; isApprover?: boolean; appraisal?: { a: number; b: number; hasB: boolean; desk: number; hasDesk: boolean }; careApprover?: boolean; locumInterview?: boolean; ceoOffice?: boolean; hrOffice?: boolean; cpoOffice?: boolean; careWaiting?: number; canAssess?: boolean; leaveWaiting?: number; canReview?: boolean; reviewWaiting?: number; announcementsListed?: boolean; announcementsUnread?: number }; quizzes?: { attempt: { score: number; total: number } | null }[] };
 type View = 'home' | 'coo' | 'ceo' | 'hr' | 'procurement' | 'payslip' | 'toolkit' | 'announcements' | 'leave' | 'roster' | 'attendance' | 'ot' | 'review' | 'profile' | 'settings' | 'password';
 type Profile = { fullName: string; code: string; company: string; branch: string; department: string; position: string; employmentType: string; joinDate: string | null; confirmDate: string | null; email: string; phone: string;
   personal?: { gender: string; dateOfBirth: string | null; nationality: string; religion: string; race: string; maritalStatus: string };
@@ -308,8 +308,8 @@ export default function IndividualHub() {
 
   const name = me?.staff.name || '';
   const company = me ? (COMPANY[me.staff.branch] || me.staff.branch) : '';
-  // Open assessments not yet passed (never tried, or below full marks): one number each on the Assessment Room icon.
-  const toAssess = me?.staff.preview ? 0 : (me?.quizzes || []).filter(({ attempt }) => !attempt || attempt.score < attempt.total).length;
+  // Clinic assistants and Admin Clinical only: one number on the Assessment Room icon for each open assessment not yet passed.
+  const toAssess = me?.staff.preview || !me?.staff.assessed ? 0 : (me?.quizzes || []).filter(({ attempt }) => !attempt || attempt.score < attempt.total).length;
   type Item = { closed?: boolean; label: string; desc: string; icon: typeof Settings; tone: string; href?: string; onClick?: () => void; soon?: boolean; badge?: number; locked?: boolean };
   const items: Item[] = [
     ...(me?.staff.cpoOffice ? [{ label: 'Office - Procurement', desc: 'Open your CPO office', icon: Building2, tone: 'bg-[#fef3c7] text-[#92400e]', onClick: () => setView('procurement') } as Item] : []),
